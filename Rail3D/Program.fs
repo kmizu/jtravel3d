@@ -42,11 +42,20 @@ let main args =
     if validation then
         use data=new Archive("maps/japan.pmtiles",urban)
         let net=Network("maps")
+        Directory.CreateDirectory folder |> ignore
+        Rail3D.PlaceSearch.audit net (net.Find("島根県","松江市","松江駅",1)) folder
         Rail3D.Verify.audit net data folder
         Rail3D.Board.Match(net,true).Audit()
         Environment.Exit(0)
     R.SetConfigFlags(ConfigFlags.Msaa4xHint ||| (if test then ConfigFlags.HiddenWindow ||| ConfigFlags.UndecoratedWindow ||| ConfigFlags.AlwaysRunWindow else ConfigFlags.ResizableWindow))
     R.InitWindow(width,height,"レール日和 3D  /  NIPPON RAIL")
+    let icons=[|16;32;48;256|] |> Array.map(fun size->R.LoadImage(sprintf "assets/chikurei-%d.png" size))
+    try
+        if icons |> Array.forall (fun img->img.Width>0) then
+            use ptr=fixed icons
+            R.SetWindowIcons(ptr,icons.Length)
+    finally
+        for icon in icons do R.UnloadImage icon
     R.SetWindowMinSize(980,610)
     R.SetExitKey(KeyboardKey.Null)
     if not test || paced then R.SetTargetFPS(60)

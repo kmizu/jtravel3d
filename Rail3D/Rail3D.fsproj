@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <ApplicationIcon>../favicon.ico</ApplicationIcon>
     <TargetFramework>net11.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <NoWarn>9;3391</NoWarn>
@@ -16,6 +17,7 @@
     <Compile Include="Duel.fs" />
     <Compile Include="View.fs" />
     <Compile Include="Board.fs" />
+    <Compile Include="PlaceSearch.fs" />
     <Compile Include="Game.fs" />
     <Compile Include="Timing.fs" />
     <Compile Include="Verify.fs" />

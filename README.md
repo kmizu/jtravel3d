@@ -2,11 +2,13 @@
 
 ![飛天大仏と筑嶺四号の遭遇戦](reports/duel-306.png)
 
-[Windows 3D版をダウンロード](https://github.com/kmizu/tetsudo-biyori/releases/download/v0.4.0/tetsudo-biyori-win-x64.zip)　[ブラウザ版をダウンロード](https://github.com/kmizu/tetsudo-biyori/releases/download/v0.4.0/tetsudo-biyori.html)　[遭遇戦の動画](https://github.com/kmizu/tetsudo-biyori/releases/download/v0.4.0/Encounter.mp4)
+[Windows 3D版をダウンロード](https://github.com/kmizu/tetsudo-biyori/releases/download/v0.4.1/tetsudo-biyori-win-x64.zip)　[ブラウザ版をダウンロード](https://github.com/kmizu/tetsudo-biyori/releases/download/v0.4.1/tetsudo-biyori.html)　[遭遇戦の動画](https://github.com/kmizu/tetsudo-biyori/releases/download/v0.4.0/Encounter.mp4)
 
 ## 3D版を遊ぶ（Windows x64）
 
 配布ZIPを展開し、`Start-Rail3D.cmd` を開きます。初回は Y で国土地理院とPLATEAUの全国地図をダウンロードします。約20GBの通信と21GB以上の空き容量が必要です。中断した場合は同じ場所で再実行できます。既に地図を持っているなら [指定の2ファイル](MAP.md) を maps に置けます。取得後は `dist/Rail3D.exe` を直接開けます。配布ZIPには.NETを同梱しています。
+
+**全国検索**　3D版では F キーで検索を開きます。駅や町名を入力すると候補が現れます。クリックか上下キーと Enter で経路を確認できます。[画面例](reports/PlaceSearch.png)
 
 **遭遇戦**　ひとり旅で「四号で迎撃する」を押し、白い針が中央に来たらスペースかクリック。3本勝負で駅を守ります。「遭遇戦の試写」で観戦できます。すごろくでは相手の物件がある駅に飛天大仏を発進させると、第四学群が迎撃できる場合があります。[ルールと操作](Rail3D/ENCOUNTER.md)　[専用曲](reports/Encounter.mp3)
 
@@ -124,6 +126,7 @@ OPは東京を出発する朝の列車、EDは最終年の決算後に流れる�
 - Node.js で `node test.cjs` を実行すると、経路の全探索、独占・改装・売買・雷雲・カードなどのテストと固定乱数による120試合を実行します。
 - `node streets.test.cjs` は全市区町村の詳細地図の接続、移動、対戦の保存・再開を検証します。streets.js が市内の経路、streetdata.js が地点データです。
 - `node tour.test.cjs` は1,892地点の接続、全出発点からの1マス移動と保存、複数サイコロの経路、交通手段を検証します。
+- 筑嶺四号のアイコンは [SVG原画](assets/chikurei.svg) と [小サイズ用の図案](tools/icons.cjs) から生成しています。再生成する場合のみ Node.js と sharp を用意し、`node tools/icons.cjs` を実行してから両版をビルドします。
 - 編集後に `node pack.cjs` を実行すると、画像とフォントを埋め込んだ「レール日和.html」を再生成します。依存パッケージはありません。
 - [地図の出典と作り方](MAP.md)を参照してください。93駅の位置と鉄道は国土交通省のデータを加工しています。駅間の距離に関係なく隣のマスまで出目1です。物件・収益は架空で、列車や名所などのイラストは画像生成で制作しました。
 - 旧版のセーブを読み込めます。駅と路線の変更に伴い、色つきのマスの位置、目的地までのマス数、移動候補が変わる場合があります。

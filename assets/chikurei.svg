@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="512" height="512" viewBox="0 0 256 256">
+<title>筑嶺四号</title>
+<defs>
+  <linearGradient id="cap" x2=".1" y2="1">
+    <stop stop-color="#45e3bf"/><stop offset=".42" stop-color="#0ca796"/><stop offset="1" stop-color="#00505a"/>
+  </linearGradient>
+  <linearGradient id="paint" x2=".25" y2="1">
+    <stop stop-color="#fffbe3"/><stop offset=".78" stop-color="#ffe7ad"/><stop offset="1" stop-color="#ba884c"/>
+  </linearGradient>
+  <linearGradient id="brass" x2=".18" y2="1">
+    <stop stop-color="#fff6af"/><stop offset=".45" stop-color="#ffca48"/><stop offset=".87" stop-color="#ed8615"/><stop offset="1" stop-color="#aa4418"/>
+  </linearGradient>
+  <linearGradient id="red" x2=".2" y2="1">
+    <stop stop-color="#ff9360"/><stop offset=".32" stop-color="#ff4620"/><stop offset=".75" stop-color="#d92710"/><stop offset="1" stop-color="#8f1524"/>
+  </linearGradient>
+  <radialGradient id="glass" cx=".38" cy=".33" r=".72">
+    <stop stop-color="#fff"/><stop offset=".62" stop-color="#fffbd4"/><stop offset="1" stop-color="#ffda67"/>
+  </radialGradient>
+  <g id="ear">
+    <path d="M24 120V38" stroke-width="12"/>
+    <path d="M24 103V44" stroke="#ffcd4f" stroke-width="5"/>
+    <circle cx="24" cy="29" r="15" fill="url(#red)" stroke-width="7"/>
+    <path d="M17 26Q18 22 22 22" fill="none" stroke="#ffdf99" stroke-width="4"/>
+    <rect x="5" y="108" width="53" height="92" rx="23" fill="url(#red)" stroke-width="9"/>
+    <path d="M17 132V173Q17 184 27 184" stroke="#ffad51" stroke-width="6" fill="none"/>
+  </g>
+  <g id="lamp">
+    <circle cx="79" cy="141" r="43" fill="url(#brass)" stroke-width="7"/>
+    <circle cx="79" cy="141" r="30" fill="url(#glass)" stroke-width="8"/>
+    <path d="M65 146Q63 141 65 135" fill="none" stroke="#fff" stroke-width="7"/>
+    <path d="M41 95L111 92V118Z" fill="#0c1b2a" stroke="none"/>
+    <path d="M27 92L121 119L111 136L45 117Z" fill="url(#brass)" stroke-width="7"/>
+    <path d="M43 101L113 121L109 125L49 109Z" fill="#fff5a5" stroke="none"/>
+    <circle cx="51" cy="199" r="5.5" fill="#754331" stroke="none"/>
+    <circle cx="49.5" cy="197.5" r="2.8" fill="#fff9d1" stroke="none"/>
+  </g>
+  <g id="wing" fill="#ffe493" stroke="none">
+    <path d="M54 42H102V48H63ZM64 51H106V57H73ZM74 60H110V66H83Z"/>
+  </g>
+</defs>
+<g stroke="#0c1b2a" stroke-linecap="round" stroke-linejoin="round">
+  <use xlink:href="#ear"/><use xlink:href="#ear" transform="translate(256) scale(-1 1)"/>
+  <path d="M30 83H226V205L195 236H168L157 248H99L88 236H61L30 205Z" fill="#0a6063" stroke-width="10"/>
+  <path d="M34 86H222V200L194 228H62L34 200Z" fill="url(#paint)" stroke-width="6"/>
+  <path d="M38 93H218V145Q211 180 181 180H75Q45 180 38 145Z" fill="#192b3c" stroke="none"/>
+  <path d="M24 72L14 61Q11 46 37 35Q76 9 128 9Q180 9 219 35Q245 46 242 61L232 72L225 97H31Z" fill="url(#cap)" stroke-width="9"/>
+  <path d="M29 51Q72 17 122 19" fill="none" stroke="#90ffdb" stroke-width="6"/>
+  <path d="M23 67Q128 59 233 67L228 88H28Z" fill="#103343" stroke-width="6"/>
+  <path d="M28 72H228" stroke="#ffc346" stroke-width="6"/>
+  <use xlink:href="#wing"/><use xlink:href="#wing" transform="translate(256) scale(-1 1)"/>
+  <circle cx="128" cy="50" r="33" fill="url(#brass)" stroke-width="5"/>
+  <circle cx="128" cy="50" r="26" fill="url(#red)" stroke="none"/>
+  <path d="M110 36H146V64H110ZM122 37V44Q122 53 112 55M134 37V52Q134 54 137 54H145" stroke="#fff6bc" fill="none" stroke-linecap="square" stroke-linejoin="miter" stroke-width="5"/>
+  <path d="M22 86Q128 74 234 86L222 110Q128 102 34 110Z" fill="#182e41" stroke-width="8"/>
+  <path d="M38 90Q110 83 172 88" fill="none" stroke="#496479" stroke-width="4"/>
+  <use xlink:href="#lamp"/><use xlink:href="#lamp" transform="translate(256) scale(-1 1)"/>
+  <circle cx="128" cy="168" r="17" fill="url(#red)" stroke-width="6"/>
+  <path d="M120 165Q121 161 126 161" stroke="#ffb66b" stroke-width="4" fill="none"/>
+  <rect x="61" y="185" width="134" height="45" rx="11" fill="url(#brass)" stroke-width="6"/>
+  <rect x="65" y="189" width="126" height="37" rx="7" fill="#101d29" stroke="none"/>
+  <path d="M77 198V217M94 198V217M111 198V217M128 198V217M145 198V217M162 198V217M179 198V217" stroke="url(#paint)" stroke-width="10"/>
+</g>
+</svg>

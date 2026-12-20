@@ -117,21 +117,32 @@ type Network(dir:string)=
         listByTown[i] |> Seq.find(fun n ->places[n].Name=name && places[n].Kind=kind)
     member _.Search(origin,query:string)=
         let q=query.Trim().Normalize(NormalizationForm.FormKC).Replace(" ","").Replace("　","")
+        if q="" then [||] else
         let has (s:string)=s.Contains(q,StringComparison.OrdinalIgnoreCase)
-        let matches=ResizeArray<int>()
+        // Keep only the best 500. Broad searches such as 駅 must remain cheap while typing.
+        let matches=PriorityQueue<int,struct(int*float*int)>()
+        let add n rank=
+            let meters=distance places[origin].XY places[n].XY
+            matches.Enqueue(n,struct(-rank,-meters,-n))
+            if matches.Count>500 then matches.Dequeue() |> ignore
         for i in 0..towns.Length-1 do
             let city=towns[i]
             let full=city.Pref+city.Name
-            if full=q || q=city.Name then matches.Add(anchors[i])
+            let cityMatch=has full
+            let exactCity=full=q || q=city.Name
+            let localPrefix=city.Name.StartsWith(q,StringComparison.OrdinalIgnoreCase)
+            let qualified=q.StartsWith(city.Name,StringComparison.Ordinal) || q.StartsWith(city.Pref,StringComparison.Ordinal)
             for n in listByTown[i] do
                 let p=places[n]
-                if has p.Name || (q.Length>city.Name.Length && (q.StartsWith(city.Name)||q.StartsWith(city.Pref)) && (has(city.Name+p.Name)||has(full+p.Name))) then matches.Add n
-            if not (full=q || q=city.Name) && has full then matches.Add(anchors[i])
-        matches |> Seq.distinct |> Seq.sortBy(fun i ->
-            let p=places[i]
-            let s=towns[p.Town]
-            (if p.Name=q || s.Name=q || s.Name+p.Name=q then 0 elif p.Name.StartsWith q then 1 else 2),distance places[origin].XY p.XY)
-        |> Seq.truncate 500 |> Seq.toArray
+                let name=p.Name
+                if n=anchors[i] && exactCity then add n 0
+                elif name.Equals(q,StringComparison.OrdinalIgnoreCase) || (qualified && (city.Name+name=q || full+name=q)) then add n (if p.Kind=0 then 0 else 1)
+                elif p.Kind=0 && name.Length=q.Length+1 && name.StartsWith(q,StringComparison.OrdinalIgnoreCase) then add n 2
+                elif name.StartsWith(q,StringComparison.OrdinalIgnoreCase) then add n (if localPrefix then 3 else 4)
+                elif (n=anchors[i] && cityMatch) || has name || (qualified && has(full+name)) then add n 5
+        let items=Array.zeroCreate matches.Count
+        for i=items.Length-1 downto 0 do items[i]<-matches.Dequeue()
+        items
     member _.Near(pt:float*float,radius:float)=
         let x,y=pt
         let range=radius/390.

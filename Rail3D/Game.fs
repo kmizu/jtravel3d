@@ -12,16 +12,6 @@ open Rail3D.Atlas
 
 let control (b:CBool):bool=CBool.op_Implicit b
 let key k=control(R.IsKeyPressed k)
-let findText()=
-    use form=new System.Windows.Forms.Form(Text="レール日和 3D　行き先を探す",Width=480,Height=164,StartPosition=System.Windows.Forms.FormStartPosition.CenterScreen,MaximizeBox=false,MinimizeBox=false,TopMost=true)
-    use font=new System.Drawing.Font("Yu Gothic UI",14.f)
-    let box=new System.Windows.Forms.TextBox(Left=14,Top=15,Width=432,Font=font,PlaceholderText="駅名・バス停・町名・市区町村")
-    let ok=new System.Windows.Forms.Button(Text="検索",Left=315,Top=64,Width=130,Height=42,Font=font,DialogResult=System.Windows.Forms.DialogResult.OK)
-    form.Controls.Add box
-    form.Controls.Add ok
-    form.AcceptButton<-ok
-    if form.ShowDialog()=System.Windows.Forms.DialogResult.OK then box.Text.Trim() else ""
-
 type Audio(enabled:bool)=
     let mutable prev= -1
     let mutable song=Music()
@@ -105,7 +95,6 @@ type Game(net:Network,trip:Trip,view:View,hud:Hud,testing)=
     let mutable stats=false
     let mutable photo=false
     let mutable quit=false
-    let mutable search=""
     let mutable rollRoutes=Map.empty
     let select i=
         if not trip.Active then
@@ -117,10 +106,10 @@ type Game(net:Network,trip:Trip,view:View,hud:Hud,testing)=
         offset<-0
         screen<-ListStops(title,points)
     let find()=
-        let q=findText()
-        if q<>"" then
-            search<-q
-            openList ("検索　"+q) (net.Search(trip.Here,q))
+        match PlaceSearch.find net trip.Here with
+        | PlaceSearch.Cancel->()
+        | PlaceSearch.Destination i->select i
+        | PlaceSearch.All(q,items)->openList ("検索　"+q) items
     let nearby()=
         let c=net.Places[trip.Here].Town
         let a=net.Stops c |> Seq.sortBy(fun i->distance trip.XY net.Places[i].XY) |> Seq.toArray
