@@ -1,0 +1,20 @@
+PASS nationwide network: 532436 reachable, bus stops 245532, bus paths 391143, curved 363733, operators 1443, service labels 19305, largest stop-to-line offset 91.66m
+PASS 47 prefectures: generated ground, buildings and roads in each sampled tile
+PASS PLATEAU 東京駅 335/335 height attributes
+PASS PLATEAU 大阪駅 149/149 height attributes
+PASS PLATEAU 京都駅 422/422 height attributes
+PASS Tsukuba 7 tiles 1527/1527 height attributes before landmark substitution
+PASS つくばセンター to 筑波大学中央 2 steps (2 bus)
+松江駅 => 宍道湖遊覧船乗場  ("松江市", "【市営0レイク】松江駅⇒松江城⇒小泉八雲⇒温泉駅⇒美術館⇒松江駅") 363m 6pts
+宍道湖遊覧船乗場 => 鍛冶橋  ("松江市", "【市営0レイク】松江駅⇒松江城⇒小泉八雲⇒温泉駅⇒美術館⇒松江駅") 555m 7pts
+鍛冶橋 => 栄橋  ("松江市", "【市営0レイク】松江駅⇒松江城⇒小泉八雲⇒温泉駅⇒美術館⇒松江駅") 146m 4pts
+栄橋 => 国宝松江城大手前  ("松江市", "【市営0レイク】松江駅⇒松江城⇒小泉八雲⇒温泉駅⇒美術館⇒松江駅") 716m 10pts
+PASS Matsue end-to-end, Tokyo-Matsue 47 legs calculated in 475.2ms
+PASS Blender mesh export
+PASS owners' losses: 19000 + 6000, no double deduction or duplicate charge next year
+PASS strike targets: mixed ownership, asset loss, income, purchase lock, once per player, JSON roundtrip and two scars
+PASS Fourth: 8 to 1 spaces, save/reload, CPU, both train directions, 19 TX links, monthly delivery
+PASS 1-year match, 36 turns, 8 goals, 30 assets
+PASS 3-year match, 108 turns, 16 goals, 50 assets
+PASS 5-year match, 180 turns, 25 goals, 69 assets
+PASS 10-year match, 360 turns, 41 goals, 93 assets

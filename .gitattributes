@@ -1,0 +1,10 @@
+* text=auto
+*.bin binary
+*.mesh binary
+*.ttf binary
+*.blend binary
+*.mid binary
+*.pbf binary
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+
