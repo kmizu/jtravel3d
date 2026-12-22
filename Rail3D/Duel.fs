@@ -8,6 +8,33 @@ open Rail3D.Spectacle
 
 let length=42.f
 let beats=[|12.f;21.f;31.5f|]
+// Resolve from the recorded input slots. A negative slot means the player has not answered.
+let window=0.65f
+let cpu=[|62;74;85|]
+let pointsAt dt=max 0 (100-int(abs dt*300.f))
+let needle j dt=
+    let x=max -1.f (min 1.f (dt/window))
+    if j=1 then -x elif j=2 then x*(1.35f-0.35f*abs x) else x
+let winner paired (scores:int[])=
+    let mutable balance=0
+    let mutable margin=0
+    let mutable rounds=0
+    for j=0 to 2 do
+        let a,b=scores[2*j],scores[2*j+1]
+        if a>=0 && b>=0 then
+            rounds<-rounds+1
+            margin<-margin+b-a
+            balance<-balance+(if b>a || (not paired && a=b) then 1 elif a>b then -1 else 0)
+    if abs balance>3-rounds then Some(balance>0)
+    elif rounds=3 then Some(margin>=0)
+    else None
+
+let audit()=
+    if winner true [|90;90;80;60;60;99|]<>Some true || winner true [|80;60;90;80;-1;-1|]<>Some false || winner true [|60;60;45;55;-1;-1|]<>None then failwith "Duel tiebreak"
+    for j=0 to 2 do
+        if abs(needle j window)<>1.f || needle j -window <> -(needle j window) || pointsAt 0.4f<>0 || pointsAt -0.4f<>0 || pointsAt 0.f<>100 then failwith "Duel timing"
+    printfn "PASS Symmetric duel windows, early decision, aggregate tiebreak"
+
 let gold=0xff8426
 let blue=0x128cff
 let y h=V(0.f,h,0.f)
@@ -31,7 +58,8 @@ type Encounter(strike:Strike,fourth:Fourth.System4)=
     let mutable persist=ignore
     let score j side=max 0 points[j*2+side]
     let defended j=score j 1>=score j 0
-    let saved()=Array.sumBy (fun j->if defended j then 1 else 0) [|0;1;2|]>=2
+    let mutable abbreviated=false
+    let saved()=winner (mode="versus") points |> Option.defaultValue false
     let burst (p:V) dt col size=
         if dt>=0.f && dt<2.f then
             let fade=1.f-ease 0.04f 1.85f dt
@@ -59,6 +87,10 @@ type Encounter(strike:Strike,fourth:Fourth.System4)=
                     let c=float32 j*3.14f
                     let z=float32 i/32.f
                     ray (coil z c) (coil (z+0.03125f) c) (0.064f*rad) (alpha tint 0.83f)
+    member val ShortIntro=false with get,set
+    member _.Decided=abbreviated
+    member _.Threshold j=
+        if mode="versus" then cpu[j] else max 0 points[j*2+(if mode="attack" then 1 else 0)]
     member _.Active=active
     member _.Target=target
     member _.Age=age
@@ -67,33 +99,34 @@ type Encounter(strike:Strike,fourth:Fourth.System4)=
     member _.Saved=saved()
     member _.Score(j,side)=points[j*2+side]
     member _.Defended j=defended j
-    member _.Start(name,xy,kind,values,save)=
+    member this.Start(name,xy,kind,values,save)=
         station<-name;target<-xy;mode<-kind;points<-values;persist<-save
-        age<-0.f;active<-true
+        abbreviated<-false; this.ShortIntro<-false;age<-0.f;active<-true
     member this.Preview(name,xy,play)=
-        if play then this.Start(name,xy,"drill",[|53;-1;62;-1;69;-1|],ignore)
+        if play then this.Start(name,xy,"drill",[|cpu[0];-1;cpu[1];-1;cpu[2];-1|],ignore)
         else this.Start(name,xy,"watch",[|56;96;91;49;75;100|],ignore)
     member _.Stop()=active<-false;persist<-ignore
     member _.Tick(dt:float)=
         let prev=age
         age<-age+float32 dt
         for j=0 to 2 do
-            if prev<beats[j]+0.32f && age>=beats[j]+0.32f then
+            if not abbreviated && prev<beats[j]+window && age>=beats[j]+window then
                 for i in [2*j;2*j+1] do points[i]<-max 0 points[i]
+                if j=1 && mode<>"watch" && (winner (mode="versus") points).IsSome then abbreviated<-true
                 persist()
     member _.Hit(side)=
         for j=0 to 2 do
             let d=abs(age-beats[j])
             let i=j*2+side
-            if age>=beats[j]-1.6f && age<=beats[j]+0.32f && points[i]<0 then
-                points[i]<-max 0 (100-int(d*191.f))
+            if not abbreviated && d<=window && points[i]<0 then
+                points[i]<-pointsAt d
                 persist()
     member _.Draw(city:float32->unit)=
         let t=age
         let w,h=R.GetScreenWidth(),R.GetScreenHeight()
         let ramp a b=ease a b t
+        let hit j=t-beats[j]-window
         let window a b c d=ramp a b*(1.f-ramp c d)
-        let hit j=t-beats[j]-0.32f
         let guard=saved()
         let kick j side=if defended j=side then ease 0.f 0.49f (hit j)*(1.f-ease 0.53f 2.59f (hit j)) else 0.f
         let loss side=if side=guard then ramp 34.45f 36.94f else 0.f
@@ -114,7 +147,7 @@ type Encounter(strike:Strike,fourth:Fourth.System4)=
             elif t<6.f then head+V(-11.f+2.f*(t-3.f),-4.f,15.f+3.f*(t-3.f)),head-y 1.82f+V(0.f,0.f,4.f*lean),41.f
             elif t<9.f then V(11.f-6.f*(t-6.f),32.f-4.f*(t-6.f),37.f-1.6f*(t-6.f)),y 25.f,38.f
             elif t<10.9f then head+V(-12.f,-4.f,14.f),head-y 1.9f+V(-2.f,0.f,0.f),40.f
-            elif t<12.34f then V(-6.f+6.f*(12.34f-t),23.f,32.f-13.f*ramp 11.f 12.33f),blend (y 25.f) palm (ramp 11.f 12.33f),39.f
+            elif t<12.34f then V(-6.f+6.f*(12.34f-t),23.f,36.f-4.3f*ramp 11.f 12.33f),blend (y 25.f) palm (0.34f*ramp 11.f 12.33f),39.f
             elif t<15.f then V(4.f,20.f,32.f+6.f*ramp 12.3f 13.6f),y 25.f,40.f
             elif t<16.5f then face+V(13.f,-2.f,6.f),face-y 1.2f,33.f
             elif t<18.f then head+V(-9.f,-4.f,21.f),blend head shield 0.49f,43.f

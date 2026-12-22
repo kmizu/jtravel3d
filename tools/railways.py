@@ -80,7 +80,24 @@ for chain in edges:
   links[a+':'+b]=[list(map(lambda t:round(t,5),q)) for q in list(LineString(geom).simplify(.007).coords)[1:-1]]
 from pathlib import Path
 assert len(links)==sum(len(e.split())-1 for e in edges)
-text='// Derived from MLIT N02-24 (CC BY 4.0). See MAP.md.\n'
-for key,values in [('locations',places),('segments',links)]:
- text+='const '+key+'={\n'+',\n'.join('  '+json.dumps(k,ensure_ascii=False)+':'+json.dumps(v,ensure_ascii=False,separators=(',',':')) for k,v in values.items())+'\n}\n'
-Path(__file__).resolve().parents[1].joinpath('geodata.js').write_text(text,encoding='utf8')
+# Derived from MLIT N02-24 (CC BY 4.0). Preserve hand-authored game data.
+root=Path(__file__).resolve().parents[1]
+geo_path=root/'maps'/'board-geo.json'
+board_path=root/'maps'/'board.json'
+geo=json.loads(geo_path.read_text(encoding='utf8'))
+board=json.loads(board_path.read_text(encoding='utf8'))
+if {node['Id'] for node in board}!=set(places):
+ raise ValueError('Station IDs do not match board.json')
+geo['Segments']=[dict(Key=key,Pts=pts,Ferry=key=='松山:広島') for key,pts in links.items()]
+neighbors=collections.defaultdict(list)
+for key in links:
+ a,b=key.split(':')
+ neighbors[a].append(b)
+ neighbors[b].append(a)
+for node in board:
+ key=node['Id']
+ node['Name'],node['Lon'],node['Lat'],node['Code']=places[key]
+ # The display order of destinations is part of the game.
+ node['Links']=[v for v in node['Links'] if v in neighbors[key]]+[v for v in neighbors[key] if v not in node['Links']]
+for path,values in [(root/'tools'/'data'/'locations.json',places),(geo_path,geo),(board_path,board)]:
+ path.write_text(json.dumps(values,ensure_ascii=False,separators=(',',':')),encoding='utf8')

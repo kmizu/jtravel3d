@@ -40,8 +40,7 @@ let readSolid (r:BinaryReader)=
         points[k]<-vec(28*k)
         normals[k]<-vec(28*k+12)
         colors[k]<-BitConverter.ToUInt32(a,28*k+24)
-    R.UploadMesh(&m,false)
-    R.LoadModelFromMesh(m)
+    uploadStatic &m
 let bronze()=
     use r=new BinaryReader(File.OpenRead("maps/Guardian.mesh"))
     readSolid r

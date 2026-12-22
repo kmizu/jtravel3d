@@ -6,7 +6,8 @@ import numpy as np
 import networkx as nx
 from shapely.geometry import LineString,Point
 ROOT=Path(__file__).resolve().parents[1]
-rows=json.loads((ROOT/'tourdata.js').read_text(encoding='utf8').split('const townRows=')[1].split('const townLinks=')[0])
+source=ROOT/'tools'/'data'
+rows=json.loads((source/'townRows.json').read_text(encoding='utf8'))
 districts=pickle.load(open('districts.pickle','rb'))
 keys=[r[0] for r in rows]
 shapes=[districts[k][1] for k in keys]
@@ -120,4 +121,5 @@ for key,pref,city,_,station,x,y,*rest in rows:
     if city in ['松江市','千代田区','鳥取市','与那国町','浜松市中央区']:print(key,city,list(map(len,parts)))
 print(counts)
 out=json.dumps(data,ensure_ascii=False,separators=(',',':'))
-(ROOT/'streetdata.js').write_text('// Geolonia japanese-addresses, MLIT P11-22, N02-24, N03-2025. CC BY 4.0. See MAP.md.\nconst streetData='+out+'\n',encoding='utf8')
+# Geolonia japanese-addresses, MLIT P11-22, N02-24, N03-2025. CC BY 4.0. See MAP.md.
+(source/'streetData.json').write_text(out,encoding='utf8')

@@ -15,8 +15,6 @@ open Rail3D.Journey
 open Rail3D.Spectacle
 
 [<DllImport("opengl32.dll")>]
-extern void glClear(uint32 mask)
-[<DllImport("opengl32.dll")>]
 extern void glFinish()
 
 let ink=rgb 0x172f42
@@ -36,8 +34,54 @@ let textLabel (net:Network) i =
     city.Pref+" "+city.Name
 
 type Hud()=
-    let chars=File.ReadAllText("maps/font.txt") |> Seq.map int |> Seq.toArray
+    let chars=Glyphs.manifest() |> Array.except [0x3000]
     let font=R.LoadFontEx("maps/rounded.ttf",36,chars,chars.Length)
+    // Raylib drops missing glyphs. Rasterize only the missing Japanese characters
+    // with the OS font into a single texture, never copying the system font to disk.
+    let missing=chars |> Array.filter(fun cp->
+        let glyph=R.GetGlyphInfo(font,cp)
+        glyph.Value<>cp || (glyph.AdvanceX=0 && glyph.Image.Width=0))
+    let fallback=Dictionary<char,int>()
+    let extra=
+        let rows=max 1 ((missing.Length+31)/32)
+        use bitmap=new Drawing.Bitmap(1280,40*rows)
+        use graphics=Drawing.Graphics.FromImage bitmap
+        graphics.TextRenderingHint<-Drawing.Text.TextRenderingHint.AntiAliasGridFit
+        use face=new Drawing.Font("Meiryo",27.f,Drawing.FontStyle.Bold,Drawing.GraphicsUnit.Pixel)
+        use layout=new Drawing.StringFormat(Alignment=Drawing.StringAlignment.Center,LineAlignment=Drawing.StringAlignment.Center)
+        for i,cp in Array.indexed missing do
+            if cp>65535 then failwithf "Unsupported supplementary character %X" cp
+            fallback.Add(char cp,i)
+            let bounds=Drawing.RectangleF(float32(i%32*40),float32(i/32*40),40.f,40.f)
+            graphics.DrawString(string(char cp),face,Drawing.Brushes.White,bounds,layout)
+        use bytes=new MemoryStream()
+        bitmap.Save(bytes,Drawing.Imaging.ImageFormat.Png)
+        let image=R.LoadImageFromMemory(".png",bytes.ToArray())
+        let texture=R.LoadTextureFromImage image
+        R.UnloadImage image
+        R.SetTextureFilter(texture,TextureFilter.Bilinear)
+        printfn "Font: %d primary + %d system + ideographic space" (chars.Length-missing.Length) missing.Length
+        texture
+    let layoutText draw (s:string) x y (size:float32) color=
+        let mutable start=0
+        let mutable cursor=x
+        let flush stop=
+            if start<stop then
+                let run=if start=0 && stop=s.Length then s else s[start..stop-1]
+                if draw then R.DrawTextEx(font,run,Vector2(cursor,y),size,1.f,color)
+                if not draw || stop<s.Length then cursor<-cursor+R.MeasureTextEx(font,run,size,1.f).X+1.f
+        for i=0 to s.Length-1 do
+            let c=s[i]
+            if c='　' || fallback.ContainsKey c then
+                flush i
+                if draw && c<>'　' then
+                    let j=fallback[c]
+                    R.DrawTexturePro(extra,rect (float32(j%32*40)) (float32(j/32*40)) 40 40,Rectangle(cursor,y,size,size),Vector2.Zero,0.f,color)
+                cursor<-cursor+size+1.f
+                start<-i+1
+        flush s.Length
+        max 0.f (cursor-x-1.f)
+    let mutable intent:string option=None
     let sprites=Dictionary<string,Texture2D>()
     let mutable action:unit->unit=ignore
     let mutable accept=true
@@ -46,6 +90,7 @@ type Hud()=
     let mutable mouse=Vector2.Zero
     do R.SetTextureFilter(font.Texture,TextureFilter.Bilinear)
     let mutable tap:Vector2 option=None
+    member _.TestButton name=intent<-Some name
     member _.TestClick(x,y)=tap<-Some(Vector2(x,y))
     member _.Begin()=
         action<-ignore
@@ -60,6 +105,7 @@ type Hud()=
     member _.Hot=hover
     member _.Finish()=
         R.SetMouseCursor(if hover then MouseCursor.PointingHand else MouseCursor.Default)
+        if intent.IsSome then failwithf "Button unavailable: %A" intent
         action()
     member _.Panel(x,y,w,h,col,r)=
         R.DrawRectangleRounded(rect x y w h,r,7,col)
@@ -67,8 +113,13 @@ type Hud()=
         this.Panel(x,y+4.f,w,h,Color(10,38,48,80),0.39f)
         this.Panel(x,y,w,h,cream,0.39f)
     member _.Text(s:string,x:float32,y:float32,size:float32,col:Color)=
-        R.DrawTextEx(font,s,Vector2(x,y),size,1.f,col)
-    member _.Measure(s:string,size)=R.MeasureTextEx(font,s,size,1.f).X
+        layoutText true s x y size col |> ignore
+    member _.Measure(s:string,size)=layoutText false s 0.f 0.f size white
+    member this.Fit(s:string,size,width)=
+        if this.Measure(s,size)<=width then s else
+        let mutable n=s.Length-1
+        while n>0 && this.Measure(s.Substring(0,n)+"…",size)>width do n<-n-1
+        s.Substring(0,n)+"…"
     member this.Center(s,x,y,size,col)=this.Text(s,x-this.Measure(s,size)*0.5f,y-size*0.5f,size,col)
     member _.Hit(x,y,w,h,callback)=
         let hot=accept && R.CheckCollisionPointRec(mouse,rect x y w h)
@@ -78,16 +129,24 @@ type Hud()=
         hot
     member this.Button(s,x,y,w,h,color,fg,f)=
         let hot=this.Hit(x,y,w,h,f)
+        if accept && intent=Some s then intent<-None;action<-f
         this.Panel(x,y+3.f,w,h,Color(18,36,52,80),0.7f)
         this.Panel(x,y,w,h,(if hot then shade color 0.89f else color),0.7f)
         let size=min (float32 h*0.49f) (min 24.f (22.f*(float32 w-12.f)/max 1.f (this.Measure(s,22.f))))
         this.Center(s,x+float32 w*0.5f,y+float32 h*0.49f,size,fg)
-    member _.Image(name,x,y,w,h)=
+    member private _.Texture(name)=
         if not(sprites.ContainsKey name) then
             let tex=R.LoadTexture("maps/"+name+".png")
             R.SetTextureFilter(tex,TextureFilter.Bilinear)
             sprites[name]<-tex
-        let t=sprites[name]
+        sprites[name]
+    member this.ImageFit(name,x,y,w:int,h:int)=
+        let t=this.Texture name
+        let scale=min (float32 w/float32 t.Width) (float32 h/float32 t.Height)
+        let tw,th=int(float32 t.Width*scale),int(float32 t.Height*scale)
+        this.Image(name,x+float32(w-tw)/2.f,y+float32(h-th)/2.f,tw,th)
+    member this.Image(name,x,y,w,h)=
+        let t=this.Texture name
         R.DrawTexturePro(t,rect 0.f 0.f t.Width t.Height,rect x y w h,Vector2.Zero,0.f,white)
     member this.Marker(name,point:Vector2,col,callback)=
         let s=clip 12 name
@@ -104,6 +163,7 @@ type Hud()=
     interface IDisposable with
         member _.Dispose()=
             R.UnloadFont font
+            R.UnloadTexture extra
             for t in sprites.Values do R.UnloadTexture t
 
 type View(net:Network,trip:Trip,archive:Archive)=
@@ -141,23 +201,15 @@ uniform vec4 blast;
 out vec4 tint;
 out vec3 point;
 out vec3 scorch;
+flat out vec4 aperture;
 flat out float code;
 out float haze;
 void main() {
   vec3 p=vertexPosition;
-  vec2 d=vertexTexCoord-focus.xz;
-  float k=smoothstep(0.15,1.0,length(d)/focus.y);
-  if(p.y>0.11 && vertexTexCoord.x>-1000.0) p.y=0.11+(p.y-0.11)*(0.025+0.975*k);
-  if(vertexTexCoord.x>-1000. && p.y>.14) {
-    float depth=(mvp*vec4(vertexTexCoord.x,0.,vertexTexCoord.y,1.)).w;
-    float visibility=smoothstep(5.,23.,depth);
-    if(focus.y<.1){
-       // Preserve a clear line from camera to the palm and point of impact.
-       float nearSide=smoothstep(32.,59.,depth);
-       visibility*=mix(.17,1.,nearSide);
-    }
-    p.y=mix(.125,p.y,visibility);
-  }
+  // Project the subject through the same model transform as this tile.
+  // Only nearer building fragments in the sight line may be cut away.
+  vec4 subject=mvp*vec4(focus.x,focus.y<.1?2.:.72,focus.z,1.);
+  aperture=vec4(subject.xy/max(.001,subject.w),subject.w,vertexTexCoord.x>-1000.?1.:0.);
   tint=vec4(vertexColor.rgb,1.);
   code=round(vertexColor.a*255.);
   point=vertexPosition;
@@ -180,22 +232,41 @@ void main() {
 in vec4 tint;
 in vec3 point;
 in vec3 scorch;
+flat in vec4 aperture;
+uniform vec2 viewport;
 flat in float code;
 in float haze;
 uniform float seconds;
 uniform vec3 hatch;
 out vec4 finalColor;
 float hash(vec2 p){return fract(sin(dot(p,vec2(41.23,123.78)))*7791.32);}
+float noise(vec2 p){
+ vec2 i=floor(p), q=fract(p);
+ q=q*q*(3.-2.*q);
+ return mix(mix(hash(i),hash(i+vec2(1,0)),q.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1)),q.x),q.y);
+}
+float fbm(vec2 p){
+ float n=0.,a=.53;
+ for(int i=0;i<4;i++){n+=noise(p)*a;p=mat2(1.6,1.23,-1.23,1.6)*p+4.72;a*=.5;}
+ return n;
+}
 void main(){
+ if(aperture.w>.5 && 1./gl_FragCoord.w<aperture.z+1.25){
+    vec2 offset=(gl_FragCoord.xy-(aperture.xy*.5+.5)*viewport)/viewport.y;
+    float edge=length(offset*vec2(.78,1.));
+    if(edge<.096 && smoothstep(.058,.096,edge)<hash(floor(gl_FragCoord.xy))) discard;
+ }
  if(hatch.z>0. && distance(point.xz,hatch.xy)<8.53) discard;
  vec3 C=tint.rgb;
  float grit=hash(floor(point.xz*31.));
  if(code==199.){
     float w=sin(dot(point.xz,vec2(1.9,8.9))+seconds*1.54+sin(point.x*2.14-seconds));
     float tw=sin(dot(point.xz,vec2(-3.,10.3))-seconds+cos(point.x*3.14));
-    C+=vec3(.13,.16,.17)*(.58+.28*w+.14*tw)+vec3(.31,.29,.24)*smoothstep(1.7,2.,tw+w);
+    float ripple=noise(point.xz*vec2(.83,3.1)+seconds*vec2(.21,-.31));
+    float swell=noise(point.zx*.48+seconds*.12);
+    C+=vec3(.13,.16,.17)*(.25+.26*w+.14*tw+.31*ripple+.36*swell)+vec3(.41,.39,.34)*smoothstep(2.1,2.85,tw+w+ripple);
  }else if(code==197.){
-    C+=.026*(grit-.5)+.021*cos(point.x*1.17+sin(point.z))+.011*sin(point.z*1.22);
+    C+=.029*(grit-.5)+.086*(noise(point.xz*.35)-.5)+vec3(.1,.024,-.03)*(noise(point.zx*.09)-.5);
  }else if(code==196.) C+=.039*(grit-.5);
  else if(code>=210. && code<=217.){
     vec3 normal=normalize(cross(dFdx(point),dFdy(point)));
@@ -224,8 +295,9 @@ void main(){
     float d=scorch.z-.043*r;
     float weight=(1.-smoothstep(25.,33.,r))*smoothstep(0.,.57,d);
     vec2 v=scorch.xy;
-    float heat=smoothstep(.7,.997,sin(v.x*1.3+sin(v.y*1.1))*cos(v.y*1.26-sin(v.x)));
-    vec3 burnt=vec3(.184,.126,.141)*(.53+grit*.71+.19*sin(v.x+v.y))+vec3(1.,.31,.0)*heat;
+    float n=fbm(v*.63+fbm(v*.28));
+    float heat=(1.-smoothstep(.008,.051,abs(n-.48)))*(1.-smoothstep(.25,5.,d));
+    vec3 burnt=vec3(.184,.126,.141)*(.35+grit*.46+n)+vec3(1.,.27,.01)*heat;
     C=mix(C,burnt,weight*.84);
     C+=vec3(1.,.35,.041)*(1.-smoothstep(.08,.84,abs(d)))*(1.-smoothstep(28.,36.,r));
  }
@@ -235,6 +307,7 @@ void main(){
     let hatchLoc=R.GetShaderLocation(shader,"hatch")
     let secondsLoc=R.GetShaderLocation(shader,"seconds")
     let blastLoc=R.GetShaderLocation(shader,"blast")
+    let viewportLoc=R.GetShaderLocation(shader,"viewport")
     let focusLoc=R.GetShaderLocation(shader,"focus")
     let mutable yaw=0.32f
     let mutable pitch=0.86f
@@ -254,6 +327,7 @@ void main(){
     member _.SetRuins points=ruins<-points
     member _.Numbers=tris,buildings,roads,water,tileCount
     member _.Timings=cache.Timings
+    member _.Uploads=cache.Uploads
     member _.Angle=yaw
     member _.Following=following
     member _.Sight=sight
@@ -285,7 +359,15 @@ void main(){
             following<-false
             yaw<-yaw-delta.X*0.006f
             pitch<-Math.Clamp(pitch+delta.Y*0.005f,0.32f,1.44f)
-        if CBool.op_Implicit(R.IsMouseButtonDown MouseButton.Middle) then
+        let held k:bool=CBool.op_Implicit(R.IsKeyDown k)
+        let axis pos neg=(if held pos then 1.f else 0.f)-(if held neg then 1.f else 0.f)
+        let dt=min 0.1f (R.GetFrameTime())
+        let turn=axis KeyboardKey.Right KeyboardKey.Left
+        if turn<>0.f then following<-false;yaw<-yaw+turn*dt*1.85f
+        let keys=Vector2(axis KeyboardKey.A KeyboardKey.D,axis KeyboardKey.W KeyboardKey.S)*dt*450.f
+        let drag=CBool.op_Implicit(R.IsMouseButtonDown MouseButton.Middle) || (held KeyboardKey.LeftShift && CBool.op_Implicit(R.IsMouseButtonDown MouseButton.Left))
+        if drag || keys<>Vector2.Zero then
+            let delta=if drag then delta else keys
             following<-false
             let x,y=cos yaw,sin yaw
             pan<-pan-V(x*delta.X+y*delta.Y,0.f,x*delta.Y-y*delta.X)*zoom*0.0013f
@@ -297,6 +379,7 @@ void main(){
         Rlgl.DisableBackfaceCulling()
         tris<-0;buildings<-0;roads<-0;water<-0
         R.SetShaderValue<float32>(shader,secondsLoc,(if strike.Active then strike.Age else float32(R.GetTime())),ShaderUniformDataType.Float)
+        R.SetShaderValue<Vector2>(shader,viewportLoc,v2 (R.GetRenderWidth()) (R.GetRenderHeight()),ShaderUniformDataType.Vec2)
         let scars=ruins |> Array.map (local origin)
         for (u,v),t in tiles do
             let off=V(float32(u-fst origin)*unit,0.f,float32(v-snd origin)*unit)
@@ -305,7 +388,7 @@ void main(){
                 t.Model |> Option.iter(fun m->
                     attach m shader
                     let spot=p-off
-                    let focus=if cut then V(spot.X,(if sight>=0 then 1.f elif following then 4.7f else 8.f+z*0.113f),spot.Z) else V(spot.X,0.01f,spot.Z)
+                    let focus=if sight>=0 && cut then center-off else V(spot.X,(if cut then 1.f else 0.f),spot.Z)
                     let hatch=if fourth.Active && fourth.Opening>0.f then V(spot.X,spot.Z,1.f) else V.Zero
                     R.SetShaderValue<V>(shader,hatchLoc,hatch,ShaderUniformDataType.Vec3)
                     let mutable blast=Vector4.Zero
@@ -344,6 +427,7 @@ void main(){
             n<-cache.Pump((int a,int b),1,false).Length
             if n<9 then System.Threading.Thread.Sleep 2
     member this.Render(blocking)=
+        cache.ResetStats()
         if duel.Active then
             duel.Draw(fun shock->
                 let xy=duel.Target
@@ -378,7 +462,7 @@ void main(){
         if trip.Active && sight>=0 then this.Home()
         if following then
             let desired= -MathF.PI/2.f+trip.Heading*MathF.PI/180.f
-            yaw<-yaw+atan2 (sin(desired-yaw)) (cos(desired-yaw))*0.102f
+            yaw<-yaw+atan2 (sin(desired-yaw)) (cos(desired-yaw))*(1.f-exp(-6.45f*min 0.1f (R.GetFrameTime())))
         let px,py=trip.XY
         let x,z=int(px+float pan.X/64.),int(py+float pan.Z/64.)
         origin<-x,z
@@ -426,8 +510,7 @@ void main(){
                             R.DrawTriangle3D(a-m+d,a+m+d,b+m+d,gold)
                             R.DrawTriangle3D(b+m+d,b-m+d,a-m+d,gold)
         Rlgl.DrawRenderBatchActive()
-        glClear 0x100u
-        let scale=max 0.51f (zoom*(if trip.Model=1 then 0.033f else 0.036f))
+        let scale=Math.Clamp(zoom*(if trip.Model=1 then 0.033f else 0.036f),0.4f,0.83f)
         let shadow=orient V.UnitX trip.Heading*scale*(if trip.Model=1 then 1.95f else 1.47f)
         let basePos=p+V(-0.19f,0.214f,0.23f)
         if sight>=0 then ()
@@ -439,12 +522,16 @@ void main(){
         R.EndMode3D()
     member _.Labels(hud:Hud,choose:int->unit)=
         let w,h=float32(R.GetScreenWidth()),float32(R.GetScreenHeight())
+        if zoom>40.f then
+            let pos=R.GetWorldToScreen(local origin trip.XY+V.UnitY*1.8f,cam)
+            R.DrawCircleV(pos,8.f,white)
+            R.DrawCircleV(pos,5.f,orange)
         let labels=ResizeArray<Vector2>()
         let place i col =
             let screen=R.GetWorldToScreen(local origin net.Places[i].XY+V.UnitY*0.5f,cam)
-            if screen.X>85.f && screen.X<w-95.f && screen.Y>142.f && screen.Y<h-150.f &&
+            if screen.X>120.f && screen.X<w-188.f && screen.Y>(if screen.X<485.f then 207.f else 135.f) && screen.Y<h-182.f &&
                (abs(screen.X-w*0.5f)>80.f || abs(screen.Y-h*0.5f)>72.f) &&
-               not(labels |> Seq.exists(fun v -> abs(screen.X-v.X)<159.f && abs(screen.Y-v.Y)<54.f)) then
+               not(labels |> Seq.exists(fun v -> abs(screen.X-v.X)<224.f && abs(screen.Y-v.Y)<54.f)) then
                 labels.Add screen
                 hud.Marker(net.Places[i].Name,screen,col,fun ()->choose i)
         if trip.Ready then

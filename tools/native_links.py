@@ -10,10 +10,10 @@ from scipy.spatial import cKDTree
 from scipy.cluster.hierarchy import DisjointSet
 root=Path(__file__).resolve().parents[1]
 out=root/'maps'
-town_data=(root/'tourdata.js').read_text(encoding='utf8')
-cities=json.loads(town_data.split('const townRows=')[1].split('const townLinks=')[0])
-links=json.loads(town_data.split('const townLinks=')[1])
-raw=json.loads((root/'streetdata.js').read_text(encoding='utf8').split('const streetData=')[1])
+source=root/'tools'/'data'
+cities=json.loads((source/'townRows.json').read_text(encoding='utf8'))
+links=json.loads((source/'townLinks.json').read_text(encoding='utf8'))
+raw=json.loads((source/'streetData.json').read_text(encoding='utf8'))
 def unpack(x):
     v=int(x,36)
     return (v//2)*(-1 if v%2 else 1)/100000

@@ -74,6 +74,8 @@ type System4(strike:Strike)=
     let mutable active=false
     let mutable tour= -1
     let mutable bearing=0.f
+    let mutable targetBearing=0.f
+    let mutable targetZoom=1.f
     let mutable zoom=1.f
     let mutable dest="京都"
     let mutable source=project 139.765 35.68
@@ -468,22 +470,25 @@ type System4(strike:Strike)=
     member _.Active=active
     member _.Age=age
     member _.Tour=tour
-    member _.NextCamera()=tour<-(tour+1)%8;zoom<-1.f;bearing<-0.f
+    member _.NextCamera()=tour<-(tour+1)%8;zoom<-1.f;bearing<-0.f;targetBearing<-0.f;targetZoom<-1.f
     member _.Target=dest
     member _.Warm()=units.Force() |> ignore
     member _.Begin(a,b,name,loadFactor)=
         age<-0.f;active<-true;tour<- -1
         source<-a;goal<-b;dest<-name;opening<-0.f;demand<-loadFactor
     member _.Explore(loadFactor)=
-        active<-true;tour<-0;age<-0.f;bearing<-0.f;zoom<-1.f;opening<-0.f;demand<-loadFactor
+        active<-true;tour<-0;age<-0.f;bearing<-0.f;zoom<-1.f;targetBearing<-0.f;targetZoom<-1.f;opening<-0.f;demand<-loadFactor
     member _.Stop()=active<-false;opening<-0.f;tour<- -1
     member this.Tick(dt:float)=
         age<-age+float32 dt
         if tour>=0 then
             if CBool.op_Implicit(R.IsMouseButtonDown(MouseButton.Right)) then
                 let limit=[|34.f;49.f;24.f;180.f;21.f;26.f;2.f;24.f|][tour]
-                bearing<-Math.Clamp(bearing-R.GetMouseDelta().X*0.31f,-limit,limit)
-            zoom<-Math.Clamp(zoom-R.GetMouseWheelMove()*0.09f,0.63f,1.09f)
+                targetBearing<-Math.Clamp(targetBearing-R.GetMouseDelta().X*0.31f,-limit,limit)
+            targetZoom<-Math.Clamp(targetZoom-R.GetMouseWheelMove()*0.09f,0.63f,1.09f)
+            let k=1.f-exp(-15.f*float32 dt)
+            bearing<-bearing+(targetBearing-bearing)*k
+            zoom<-zoom+(targetZoom-zoom)*k
         elif age>=duration then this.Stop()
     member _.Draw surface=
         let t=age

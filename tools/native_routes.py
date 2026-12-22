@@ -8,8 +8,9 @@ from shapely.ops import substring
 
 root=Path(__file__).resolve().parents[1]
 out=root/'maps'
-cities=json.loads((root/'tourdata.js').read_text(encoding='utf8').split('const townRows=')[1].split('const townLinks=')[0])
-raw=json.loads((root/'streetdata.js').read_text(encoding='utf8').split('const streetData=')[1])
+source=root/'tools'/'data'
+cities=json.loads((source/'townRows.json').read_text(encoding='utf8'))
+raw=json.loads((source/'streetData.json').read_text(encoding='utf8'))
 points=[]
 def unpack(x):
     v=int(x,36)

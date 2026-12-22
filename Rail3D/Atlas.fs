@@ -89,6 +89,15 @@ let directory bytes =
         let v=r.Var()
         off<-if v=0L && i>0 then off+int64 sizes[i-1] else v-1L
         {Id=ids[i];Count=counts[i];Bytes=sizes[i];Offset=off})
+let checkMap path =
+    use input=File.OpenRead(path)
+    let h=Array.zeroCreate<byte> 127
+    input.ReadExactly h
+    let offset=BitConverter.ToUInt64(h,56)
+    let size=BitConverter.ToUInt64(h,64)
+    if Encoding.ASCII.GetString(h,0,7)<>"PMTiles" || h[7]<>3uy || offset<127UL || offset>=uint64 input.Length || size<>uint64 input.Length-offset then
+        invalidOp (Path.GetFileName(path)+" の形式またはサイズが不正です。")
+
 type Archive(path:string,?urban:Archive)=
     let file=File.OpenHandle(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite)
     let read offset len =
@@ -109,6 +118,7 @@ type Archive(path:string,?urban:Archive)=
         buf.ToArray()
     let root=directory (inflate (u 8) (int (u 16)))
     let leaves=ConcurrentDictionary<int64,Entry[]>()
+    member _.HasUrban=urban.IsSome
     member _.UrbanTile(x,y) =
         match urban with
         | Some s->s.Tile(16,x,y)

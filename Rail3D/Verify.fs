@@ -55,19 +55,21 @@ let audit (net:Network) (archive:Archive) folder =
         table.Add(sprintf "%s,%s,%d,%d,%d,%d,%.3f,%.3f" city.Pref city.Name b r w (g.Count/3) io cpu)
     File.WriteAllLines(Path.Combine(folder,"prefectures.csv"),table)
     printfn "PASS 47 prefectures: generated ground, buildings and roads in each sampled tile"
-    for pref,district,station in [("東京都","千代田区","東京駅");("大阪府","大阪市北区","大阪駅");("京都府","京都市下京区","京都駅")] do
-        let x,y=net.Places[net.Find(pref,district,station,0)].XY
-        let g,b,_,_,_,_=build archive (int x) (int y)
-        require (g.Surveyed>0) ("missing PLATEAU "+station)
-        printfn "PASS PLATEAU %s %d/%d height attributes" station g.Surveyed b
-    let mutable count,heights=0,0
-    for x,z in [58274,25716;58273,25709;58269,25716;58269,25711;58278,25719;58272,25714;58274,25712] do
-        parse (archive.UrbanTile(x,z)) (fun f->
-            if f.Layer="PLATEAU_2023_LOD0" && f.Kind=3 then
-                count<-count+1
-                if f.Height>0.f then heights<-heights+1)
-    require (count=1527 && heights=count) "Tsukuba sample"
-    printfn "PASS Tsukuba 7 tiles %d/%d height attributes before landmark substitution" heights count
+    if archive.HasUrban then
+        for pref,district,station in [("東京都","千代田区","東京駅");("大阪府","大阪市北区","大阪駅");("京都府","京都市下京区","京都駅")] do
+            let x,y=net.Places[net.Find(pref,district,station,0)].XY
+            let g,b,_,_,_,_=build archive (int x) (int y)
+            require (g.Surveyed>0) ("missing PLATEAU "+station)
+            printfn "PASS PLATEAU %s %d/%d height attributes" station g.Surveyed b
+        let mutable count,heights=0,0
+        for x,z in [58274,25716;58273,25709;58269,25716;58269,25711;58278,25719;58272,25714;58274,25712] do
+            parse (archive.UrbanTile(x,z)) (fun f->
+                if f.Layer="PLATEAU_2023_LOD0" && f.Kind=3 then
+                    count<-count+1
+                    if f.Height>0.f then heights<-heights+1)
+        require (count=1527 && heights=count) "Tsukuba sample"
+        printfn "PASS Tsukuba 7 tiles %d/%d height attributes before landmark substitution" heights count
+    else printfn "PASS GSI-only map (optional PLATEAU not loaded)"
     let terminal=net.Find("茨城県","つくば市","つくばセンター",1)
     let campus=net.Find("茨城県","つくば市","筑波大学中央",1)
     let shuttle=net.Route(terminal,campus)

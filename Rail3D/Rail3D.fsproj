@@ -9,18 +9,25 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Atlas.fs" />
+    <Compile Include="Glyphs.fs" />
     <Compile Include="Transit.fs" />
+    <Compile Include="TourBook.fs" />
     <Compile Include="Journey.fs" />
     <Compile Include="Scene.fs" />
     <Compile Include="Spectacle.fs" />
     <Compile Include="Fourth.fs" />
     <Compile Include="Duel.fs" />
+    <Compile Include="Rules.fs" />
     <Compile Include="View.fs" />
-    <Compile Include="Board.fs" />
     <Compile Include="PlaceSearch.fs" />
+    <Compile Include="WorldMap.fs" />
+    <Compile Include="Board.fs" />
+    <Compile Include="Audio.fs" />
+    <Compile Include="Cinema.fs" />
     <Compile Include="Game.fs" />
     <Compile Include="Timing.fs" />
     <Compile Include="Verify.fs" />
+    <Compile Include="Harness.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>

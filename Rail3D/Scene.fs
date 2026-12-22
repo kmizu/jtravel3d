@@ -17,6 +17,20 @@ type V = Vector3
 let rgb (col:int) = Color(byte(col >>> 16),byte(col >>> 8),byte col,255uy)
 let white=rgb 0xffffff
 let shade (c:Color) (s:float32)=Color(byte(float32 c.R*s),byte(float32 c.G*s),byte(float32 c.B*s),255uy)
+// These meshes are immutable and draw only through their VAO. Drop the CPU
+// payload once OpenGL has copied it. Raylib still owns the VAO and VBO ids.
+let uploadStatic (m:byref<Mesh>)=
+    R.UploadMesh(&m,false)
+    if m.VaoId<>0u then
+        R.MemFree(NativePtr.toVoidPtr m.Vertices)
+        R.MemFree(NativePtr.toVoidPtr m.TexCoords)
+        R.MemFree(NativePtr.toVoidPtr m.Colors)
+        if NativePtr.toNativeInt m.Normals<>0n then R.MemFree(NativePtr.toVoidPtr m.Normals)
+        m.Vertices<-NativePtr.nullPtr
+        m.TexCoords<-NativePtr.nullPtr
+        m.Colors<-NativePtr.nullPtr
+        m.Normals<-NativePtr.nullPtr
+    R.LoadModelFromMesh m
 type Geometry()=
     let verts=ResizeArray<V>()
     let colors=ResizeArray<Color>()
@@ -58,8 +72,7 @@ type Geometry()=
         let colour=Span<Color>(NativePtr.toVoidPtr m.Colors,verts.Count)
         CollectionsMarshal.AsSpan(verts).CopyTo positions
         CollectionsMarshal.AsSpan(colors).CopyTo colour
-        R.UploadMesh(&m,false)
-        R.LoadModelFromMesh(m)
+        uploadStatic &m
 
 let draw (model:Model) pos angle scale =
     R.DrawModelEx(model,pos,V.UnitY,angle,V(scale,scale,scale),white)
@@ -158,27 +171,42 @@ let private gable (g:Geometry) (ring:Vector2[]) h (roof:Color) =
 
 let private http=new Net.Http.HttpClient(new Net.Http.HttpClientHandler(AutomaticDecompression=Net.DecompressionMethods.All),Timeout=TimeSpan.FromSeconds(3.))
 let private downloads = new Threading.SemaphoreSlim(2)
+let private failures=ref 0
+let private pending=Collections.Concurrent.ConcurrentDictionary<int*int,byte>()
+let private refreshed=Collections.Concurrent.ConcurrentQueue<int*int>()
+let offline=Environment.GetEnvironmentVariable("RAIL_OFFLINE")="1"
+let limited()=offline || Threading.Volatile.Read(&failures.contents)>=3
 let private fallback tx tz =
-    // Only consult the second GSI dataset when the archived tile lacks building features.
     let name=sprintf "%d-%d.pbf" tx tz
     let local=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RailBiyori","detail")
     let shipped=Path.Combine("maps","detail",name)
     let path=Path.Combine(local,name)
     if File.Exists shipped then File.ReadAllBytes shipped
     elif File.Exists path then File.ReadAllBytes path
-    elif Environment.GetEnvironmentVariable("RAIL_OFFLINE")="1" then [||]
     else
-        downloads.Wait()
-        try
-            try
-                let url=sprintf "https://cyberjapandata.gsi.go.jp/xyz/experimental_bvmap/16/%d/%d.pbf" tx tz
-                let data=http.GetByteArrayAsync(url).GetAwaiter().GetResult()
-                Directory.CreateDirectory(local)|>ignore
-                File.WriteAllBytes(path+".tmp",data)
-                File.Move(path+".tmp",path,true)
-                data
-            with _->[||]
-        finally downloads.Release()|>ignore
+        // Never queue behind a web request on a tile worker. The GSI tile is
+        // playable immediately; re-mesh it only if extra detail arrives in view.
+        let key=tx,tz
+        if not(limited()) && pending.TryAdd(key,0uy) then
+            if downloads.Wait(0) then
+                task {
+                    try
+                        try
+                            let url=sprintf "https://cyberjapandata.gsi.go.jp/xyz/experimental_bvmap/16/%d/%d.pbf" tx tz
+                            let! data=http.GetByteArrayAsync(url)
+                            parse data ignore
+                            Directory.CreateDirectory(local)|>ignore
+                            do! File.WriteAllBytesAsync(path+".tmp",data)
+                            File.Move(path+".tmp",path,true)
+                            Threading.Interlocked.Exchange(&failures.contents,0) |> ignore
+                            refreshed.Enqueue key
+                        with _->Threading.Interlocked.Increment(&failures.contents) |> ignore
+                    finally
+                        downloads.Release() |> ignore
+                        pending.TryRemove key |> ignore
+                } |> ignore
+            else pending.TryRemove key |> ignore
+        [||]
 let build (archive:Archive) tx tz =
     let timer=Stopwatch.StartNew()
     let bytes=archive.Tile(16,tx,tz)
@@ -210,12 +238,21 @@ let build (archive:Archive) tx tz =
             let estimate=if high then (if size>36.f then 3.15f+float32(seed%9)*0.64f else 1.62f+float32(seed%5)*0.52f) else 0.63f+float32(seed%6)*0.096f
             let h=if known then max 0.2f (f.Height/meters) elif f.Floors>0 then 3.2f*float32 f.Floors/meters else estimate
             if known then surveyed<-surveyed+1
+            // LndUse is absent in this archive. Extend the actual footprints
+            // slightly to suggest paved lots; leave water and roads above them.
+            let paving=if high then 0xbfbcb0 elif seed%3=0 then 0xb7b88e else 0xa6b388
+            let pad=0.011f+float32(seed%10)*0.001f
+            for j in 0..ring.Length-1 do
+                let a,b=at ring[j] pad,at ring[(j+1)%ring.Length] pad
+                g.Strip(a,b,(if high then 1.25f else 0.59f),tag (rgb paving) 196)
+            let span=ring |> Array.fold(fun far v->max far (Vector2.DistanceSquared(v,centroid))) 0.f
+            let canopy=h<0.8f || (span>12.f && span>size*1.3f && h<3.f) || f.Group.Contains("駅舎")
             let wall=rgb plaster[seed%8]
             let roof=rgb (if high then [|0xb5b9b9;0xccc9bc;0xd9d6ca;0xa6b8bb|][seed%4] else roofColors[(seed/11)%8])
             let pitched=not high && ring.Length=4 && f.Parts.Length=1 && size>0.61f && seed%7<>0
             if pitched then gable g ring h roof
             else face g f.Parts h (tag roof (if high then 203 else 202))
-            if high then
+            if high && not canopy then
                 let unit=if size>22.f then 1.03f else 0.54f
                 let top=center+V.UnitY*h
                 block g top unit (0.45f*unit) (unit*0.79f) (rgb 0xdad7c8)
@@ -226,7 +263,7 @@ let build (archive:Archive) tx tz =
                 if seed%4=0 then
                     block g (top+V.UnitY*(0.45f*unit)) 0.06f 0.71f 0.056f (rgb 0x585958)
                     block g (top+V.UnitY*(0.45f*unit+0.68f)) 0.1f 0.09f 0.1f (rgb 0xd4432f)
-            let shadow=V(-0.62f,0.f,0.34f)*h
+            let shadow=V(-0.54f,0.f,0.29f)*min 9.f h
             for part in f.Parts do
                 for i in 0..part.Length-1 do
                     let a,b=at part[i] 0.028f,at part[(i+1)%part.Length] 0.028f
@@ -237,9 +274,13 @@ let build (archive:Archive) tx tz =
                         let sun=max 0.f (n.X*0.84f-n.Z*0.51f)
                         let c=shade wall (0.72f+sun*0.28f)
                         let top=V.UnitY*(h-0.028f)
-                        g.Quad(a,b,b+top,a+top,tag c (if high then (if f.Group="共同住宅" then 211 elif f.Group="業務施設" then 212 else 210+seed%3) else 216+seed%2))
-                        g.Quad(a,b,b+shadow,a+shadow,rgb 0x77947b)
-                        if len>0.79f then
+                        g.Quad(a,b,b+top,a+top,tag c (if canopy then 204 elif high then (if f.Group="共同住宅" then 211 elif f.Group="業務施設" then 212 else 210+seed%3) else 216+seed%2))
+                        if sun<0.01f then
+                            let foot=V.UnitY*(0.003f+0.0003f*float32(seed%11))
+                            let tip=shadow*0.84f
+                            g.Quad(a+foot,b+foot,b+tip+foot,a+tip+foot,rgb 0x778f79)
+                            g.Quad(a+tip+foot,b+tip+foot,b+shadow+foot,a+shadow+foot,rgb 0x8fa882)
+                        if not canopy && len>0.79f then
                             let strip y width color=
                                 let p=a+delta*0.074f+V.UnitY*y
                                 let q=p+delta*0.852f
@@ -339,6 +380,7 @@ let build (archive:Archive) tx tz =
         | "RvrCL" -> water<-water+1;line f 0.066f 0.36f (tag (rgb 0x2faac1) 199)
         | "RdCL" -> lined.Add f
         | "RailCL" when f.Group<>"地下" ->
+            line f 0.078f 1.28f (tag (rgb 0x998976) 196)
             line f 0.124f 0.45f (rgb 0x414751)
             streets f 0.46f false true
         | "BldA" -> shells.Add f
@@ -388,26 +430,44 @@ type Cache(archive:Archive)=
     let release key=
         live[key].Model |> Option.iter R.UnloadModel
         live.Remove key |> ignore
+    let stale=HashSet<int*int>()
+    let mutable uploadStats=0,0.
+    member _.Uploads=uploadStats
+    member _.ResetStats()=uploadStats<-0,0.
     member _.Timings=times
     member _.Pump((x,z),radius,blocking)=
         let wanted=[|for dx in -radius..radius do for dz in -radius..radius -> x+dx,z+dz|] |> Array.sortBy(fun (i,j)->(i-x)*(i-x)+(j-z)*(j-z))
         for key in live.Keys |> Seq.toArray do
             if abs(fst key-x)>radius+1 || abs(snd key-z)>radius+1 then release key
+        let mutable completed=Unchecked.defaultof<int*int>
+        while refreshed.TryDequeue(&completed) do
+            if building.ContainsKey completed || live.ContainsKey completed then stale.Add completed |> ignore
+        for key in stale |> Seq.toArray do
+            if not(building.ContainsKey key) then
+                if live.ContainsKey key then release key
+                stale.Remove key |> ignore
         for key in wanted do
             if not(live.ContainsKey key || building.ContainsKey key) && (blocking || building.Count<5) then
                 building.Add(key,Task.Run(fun ()->build archive (fst key) (snd key)))
         let mutable uploaded=0
+        let mutable cost=0.
         for key in building.Keys |> Seq.toArray do
             let job=building[key]
-            if blocking || (job.IsCompleted && uploaded<2) then
+            if job.IsCompleted && not(Array.contains key wanted) then
+                building.Remove key |> ignore
+            elif blocking || (job.IsCompleted && cost<4. && uploaded<2) then
                 let g,b,r,w,io,cpu=job.Result
                 let clock=Stopwatch.StartNew()
                 let model=if g.Count>0 then Some(g.Upload()) else None
                 let elapsed=clock.Elapsed.TotalMilliseconds
+                cost<-cost+elapsed
+                if times.Count>=4096 then times.RemoveRange(0,1024)
                 times.Add(io,cpu,elapsed)
                 live.Add(key,{Model=model;Buildings=b;Roads=r;Water=w;Triangles=g.Count/3;CPU=cpu;IO=io;GPU=elapsed})
                 building.Remove key |> ignore
                 uploaded<-uploaded+1
+        let previous,ms=uploadStats
+        uploadStats<-previous+uploaded,ms+cost
         wanted |> Array.filter live.ContainsKey |> Array.map (fun key->key,live[key])
     interface IDisposable with
         member _.Dispose()=

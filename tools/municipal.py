@@ -98,7 +98,8 @@ def buildRail():
 railcache=Path('transit.pickle')
 if not railcache.exists():railcache.write_bytes(pickle.dumps(buildRail()))
 stations,direct=pickle.loads(railcache.read_bytes())
-base=json.loads((ROOT/'geodata.js').read_text(encoding='utf-8-sig').split('const locations=')[1].split('const segments=')[0])
+source=ROOT/'tools'/'data'
+base=json.loads((source/'locations.json').read_text(encoding='utf8'))
 hubs={}
 for id,(name,x,y,_) in base.items():
     i=locate(x,y)
@@ -231,9 +232,15 @@ for i,j,edge in graph.edges(data=True):
     path=edge['via']
     if path and i>j:path=path[::-1]
     links.append([i,j,edge['mode'],compact(path)])
-def emit(name,items):
-    return 'const '+name+'=[\n'+',\n'.join(json.dumps(r,separators=(',',':'),ensure_ascii=False) for r in items)+'\n]\n'
-(ROOT/'tourdata.js').write_text('// N03-2025, N02-24 (MLIT, CC BY 4.0), localgovjp (CC0). See MAP.md.\n'+emit('townRows',rows)+emit('townLinks',links),encoding='utf-8')
+# N03-2025, N02-24 (MLIT, CC BY 4.0), localgovjp (CC0). See MAP.md.
+columns='Code Pref Name Kana Station Lon Lat Hub Line'.split()
+meta=[]
+for row in rows:
+    pref=int(row[0][:2])
+    region=next(i for i,last in enumerate((1,7,14,23,30,35,39,46,47)) if pref<=last)
+    meta.append(dict(zip(columns,row[:9]),Region=region))
+for path,values in [(source/'townRows.json',rows),(source/'townLinks.json',links),(ROOT/'maps'/'towns-meta.json',meta)]:
+    path.write_text(json.dumps(values,separators=(',',':'),ensure_ascii=False),encoding='utf8')
 print('km extremes',sorted([(round(distance(places[i][1:],places[j][1:])),title(i),title(j)) for i,j,e in graph.edges(data=True) if e['mode']=='bus'])[-6:])
 print('prefectures',len(set(r[1] for r in rows)), 'shortest',min((distance(a[5:7],b[5:7]),a[2],b[2]) for i,a in enumerate(rows) for b in rows[:i]))
 
