@@ -139,7 +139,7 @@ type Archive(path:string,?urban:Archive)=
         find root
     interface IDisposable with member _.Dispose()=file.Dispose()
 
-type Feature={Layer:string; Kind:int; Code:int; Group:string; Size:string; Height:float32; Floors:int; Parts:Vector2[][]}
+type Feature={Layer:string; Kind:int; Code:int; Group:string; Size:string; Height:float32; Floors:int; Text:string; Level:int; Width:float32; Parts:Vector2[][]}
 
 let value (r:Cursor)=
     match r.Int() with
@@ -169,11 +169,12 @@ let parse (buf:byte[]) (yieldShape:Feature->unit)=
             | 40 -> extent<-layer.Int()
             | t -> layer.Skip t
         match name with
-        | "PLATEAU_2023_LOD0" | "BldA" | "building" | "WA" | "WL" | "WRltLine" | "RdCL" | "RailCL" | "WStrA" | "AdmArea" | "LndUse" | "RvrCL" | "Cstline" ->
+        | "PLATEAU_2023_LOD0" | "BldA" | "building" | "WA" | "WL" | "WRltLine" | "RdCL" | "RailCL" | "WStrA" | "AdmArea" | "RvrCL" | "Cstline" | "RailTrCL" | "Cntr" | "Anno" ->
           let k=unit/float32 extent
           for shape in shapes do
             let mutable code,kind,group,size=0,0,"",""
             let mutable measured,calculated,storeys=0.f,0.f,0
+            let mutable text,level,width="",0,0.f
             let parts=ResizeArray<Vector2[]>()
             while shape.More do
                 match shape.Int() with
@@ -183,13 +184,17 @@ let parse (buf:byte[]) (yieldShape:Feature->unit)=
                         let key=keys[tags.Int()]
                         let v=values[tags.Int()]
                         match key with
-                        | "ftCode" | "vt_code" -> code<-snd(Int32.TryParse v)
+                        | "ftCode" | "vt_code" | "class_code" -> code<-snd(Int32.TryParse v)
                         | "vt_rdctg" | "vt_railstate" -> group<-v
                         | "vt_rnkwidth" -> size<-v
                         | "measured_height" -> measured<-snd(Single.TryParse v)
                         | "cal_height_m" -> calculated<-snd(Single.TryParse v)
                         | "storeys_above_ground" -> storeys<-snd(Int32.TryParse v)
                         | "usage" -> group<-v
+                        | "vt_text" -> text<-v
+                        | "vt_lvorder" -> level<-snd(Int32.TryParse v)
+                        | "vt_alti" -> measured<-snd(Single.TryParse v)
+                        | "vt_width" -> width<-snd(Single.TryParse v)
                         | _ -> ()
                 | 24 -> kind<-shape.Int()
                 | 34 ->
@@ -197,7 +202,7 @@ let parse (buf:byte[]) (yieldShape:Feature->unit)=
                     let mutable x,y=0,0
                     let path=ResizeArray<Vector2>()
                     let close()=
-                        if path.Count>1 then parts.Add(path.ToArray())
+                        if path.Count>1 || (kind=1 && path.Count=1) then parts.Add(path.ToArray())
                         path.Clear()
                     while g.More do
                         let op=g.Int()
@@ -212,5 +217,5 @@ let parse (buf:byte[]) (yieldShape:Feature->unit)=
                         | _ -> failwith "Invalid MVT geometry"
                     close()
                 | t -> shape.Skip t
-            if parts.Count>0 then yieldShape {Layer=name;Kind=kind;Code=code;Group=group;Size=size;Height=(if measured>0.f then measured else calculated);Floors=storeys;Parts=parts.ToArray()}
+            if parts.Count>0 then yieldShape {Layer=name;Kind=kind;Code=code;Group=group;Size=size;Height=(if measured>0.f then measured else calculated);Floors=storeys;Text=text;Level=level;Width=width;Parts=parts.ToArray()}
         | _ -> ()

@@ -13,6 +13,8 @@ open Rail3D.Atlas
 open Rail3D.Scene
 open Rail3D.Journey
 open Rail3D.Spectacle
+open Rail3D.Paint
+open Rail3D.Traffic
 
 [<DllImport("opengl32.dll")>]
 extern void glFinish()
@@ -35,7 +37,17 @@ let textLabel (net:Network) i =
 
 type Hud()=
     let chars=Glyphs.manifest() |> Array.except [0x3000]
-    let font=R.LoadFontEx("maps/rounded.ttf",36,chars,chars.Length)
+    let font=
+        let mutable f=R.LoadFontEx("maps/rounded.ttf",36,chars,chars.Length)
+        if f.Texture.Format=PixelFormat.UncompressedGrayAlpha then
+            let image=R.LoadImageFromTexture f.Texture
+            let p=NativeInterop.NativePtr.ofVoidPtr<byte> image.Data
+            let id=Rail3D.Gpu.letterTexture image.Width image.Height (Array.Parallel.init (image.Width*image.Height) (fun i->NativeInterop.NativePtr.get p (2*i+1)))
+            R.UnloadImage image
+            R.UnloadTexture f.Texture
+            f.Texture.Id<-id
+            f.Texture.Format<-PixelFormat.UncompressedGrayscale
+        f
     // Raylib drops missing glyphs. Rasterize only the missing Japanese characters
     // with the OS font into a single texture, never copying the system font to disk.
     let missing=chars |> Array.filter(fun cp->
@@ -83,6 +95,8 @@ type Hud()=
         max 0.f (cursor-x-1.f)
     let mutable intent:string option=None
     let sprites=Dictionary<string,Texture2D>()
+    let seen=Dictionary<string,float>()
+    let mutable swept=0.
     let mutable action:unit->unit=ignore
     let mutable accept=true
     let mutable hover=false
@@ -107,8 +121,10 @@ type Hud()=
         R.SetMouseCursor(if hover then MouseCursor.PointingHand else MouseCursor.Default)
         if intent.IsSome then failwithf "Button unavailable: %A" intent
         action()
-    member _.Panel(x,y,w,h,col,r)=
-        R.DrawRectangleRounded(rect x y w h,r,7,col)
+    /// Corners are a share of the shorter side, but never rounder than a card.
+    member _.Panel(x,y,w,h,col,r:float32)=
+        let short=float32(min w h)
+        R.DrawRectangleRounded(rect x y w h,min r (56.f/max 1.f short),9,col)
     member this.Card(x,y,w,h)=
         this.Panel(x,y+4.f,w,h,Color(10,38,48,80),0.39f)
         this.Panel(x,y,w,h,cream,0.39f)
@@ -131,10 +147,22 @@ type Hud()=
         let hot=this.Hit(x,y,w,h,f)
         if accept && intent=Some s then intent<-None;action<-f
         this.Panel(x,y+3.f,w,h,Color(18,36,52,80),0.7f)
+        // A cream button on a cream card keeps an outline.
+        if color=cream then this.Panel(x-1.5f,y-1.5f,w+3,h+3,Color(20,48,66,56),0.7f)
         this.Panel(x,y,w,h,(if hot then shade color 0.89f else color),0.7f)
         let size=min (float32 h*0.49f) (min 24.f (22.f*(float32 w-12.f)/max 1.f (this.Measure(s,22.f))))
         this.Center(s,x+float32 w*0.5f,y+float32 h*0.49f,size,fg)
     member private _.Texture(name)=
+        // Large pictures that have not been on the screen for a minute give their memory back.
+        let now=R.GetTime()
+        seen[name]<-now
+        if now-swept>5. then
+            swept<-now
+            for old in sprites.Keys |> Seq.toArray do
+                let t=sprites[old]
+                if t.Width*t.Height>400000 && now-seen[old]>60. then
+                    R.UnloadTexture t
+                    sprites.Remove old |> ignore
         if not(sprites.ContainsKey name) then
             let tex=R.LoadTexture("maps/"+name+".png")
             R.SetTextureFilter(tex,TextureFilter.Bilinear)
@@ -167,171 +195,102 @@ type Hud()=
             for t in sprites.Values do R.UnloadTexture t
 
 type View(net:Network,trip:Trip,archive:Archive)=
-    let cache=new Cache(archive)
-    let models=fleet "maps/fleet.mesh"
-    let strike=new Strike(net)
-    let fourth=new Fourth.System4(strike)
+    let painter=
+        let wires=Rail3D.Lines.Wires net
+        electric<-fun tile p->wires.Electric tile p
+        new Painter(archive)
+    let models,groves=
+        let parts=fleet "maps/fleet.mesh" (fun index d->if index=1 then Craft.underframe d)
+        parts |> Array.map(fun struct(m,_)->m),
+        parts |> Array.map(fun struct(_,trees)->
+            // Leafy street trees; the model is in metres.
+            trees |> Array.mapi(fun i struct(p,r)->
+                let k=float32((i*37)%23)/23.f
+                Rail3D.Gpu.Spot(V(p.X,0.f,p.Z),r*(1.9f+0.5f*k),k*6.f,k,Rail3D.Flora.dim (rgb 0x3f4a2b) (0.86f+0.3f*k)))
+            |> Rail3D.Gpu.crowd painter.Stock.Woods[1].Near)
+    do
+        models[6]<-Heritage.matsue()
+        models[7]<-Heritage.osaka()
+        models[8]<-Heritage.hall()
+        models[9]<-Heritage.tokyo()
+        models[10]<-Heritage.kyoto()
+    let station=lazy(Heritage.marunouchi())
+    let ferry=lazy(Craft.ferry())
+    let spans=Rail3D.Spans.Fleet()
+    let airliner=lazy(Craft.airliner())
+    let monorail=lazy(Craft.monorail())
+    /// The cars of a train: four alike, or in Okinawa two that stand back to back.
+    let beamway()=snd trip.XY>float southernmost
+    let cars()=if beamway() then 2 else 4
+    let coach car=if beamway() then monorail.Value else models[1]
+    let about car=if car=1 && beamway() then 180.f else 0.f
+    let mutable rear=V.Zero
+    let mutable jolt=V.Zero
+    let mutable moving=false
+    let mutable beat=0.f
+    let mutable stand=V.Zero
+    let mutable face=0.f
+    let elapsed()=if beat>0.f then beat else min 0.1f (R.GetFrameTime())
+    /// The train at the present stop: place, tiles loaded, scale, tile, carriages.
+    let mutable waiting=struct(-1,0,0.f,(0,0),Array.empty<struct(V*float32)>)
+    let strike=new Strike(net,painter.Islands)
+    let fourth=new Fourth.System4(strike,painter)
     let duel=Duel.Encounter(strike,fourth)
-    // Slice both halves from the actual forum model in its street coordinate system.
-    let slide=R.LoadShaderFromMemory("""#version 330
-in vec3 vertexPosition;
-in vec4 vertexColor;
-uniform mat4 mvp;
-uniform float side;
-out vec4 shade;
-out float edge;
-void main(){
-  edge=side*dot(vertexPosition.xz,vec2(.87165,-.49013));
-  shade=vertexColor;
-  gl_Position=mvp*vec4(vertexPosition,1.);
-}""","""#version 330
-in vec4 shade;
-in float edge;
-out vec4 finalColor;
-void main(){if(edge<0.)discard;finalColor=shade;}""")
-    let sideLoc=R.GetShaderLocation(slide,"side")
+    let voyage=new Voyage.Voyage(painter)
+    let viaduct=lazy(Course.viaduct())
+    let mutable abroad=false      // on the relief map
     let mutable ruins:(float*float)[]=[||]
-    let shader=R.LoadShaderFromMemory("""#version 330
-in vec3 vertexPosition;
-in vec2 vertexTexCoord;
-in vec4 vertexColor;
-uniform mat4 mvp;
-uniform vec3 focus;
-uniform vec4 blast;
-out vec4 tint;
-out vec3 point;
-out vec3 scorch;
-flat out vec4 aperture;
-flat out float code;
-out float haze;
-void main() {
-  vec3 p=vertexPosition;
-  // Project the subject through the same model transform as this tile.
-  // Only nearer building fragments in the sight line may be cut away.
-  vec4 subject=mvp*vec4(focus.x,focus.y<.1?2.:.72,focus.z,1.);
-  aperture=vec4(subject.xy/max(.001,subject.w),subject.w,vertexTexCoord.x>-1000.?1.:0.);
-  tint=vec4(vertexColor.rgb,1.);
-  code=round(vertexColor.a*255.);
-  point=vertexPosition;
-  scorch=vec3(vertexPosition.xz-blast.xy,blast.w>0.?blast.z:-1.);
-  if(blast.w>0. && vertexTexCoord.x>-1000.){
-    float rng=fract(sin(dot(vertexTexCoord,vec2(53.21,84.94)))*4985.3);
-    vec2 delta=vertexTexCoord-blast.xy;
-    float dist=length(delta);
-    float dt=blast.z-dist*.043;
-    float collapse=smoothstep(0.,.56+rng*.54,dt);
-    float f=collapse*(1.-smoothstep(blast.w-3.,blast.w,dist));
-    float b=sin(collapse*3.14159)*f*1.47;
-    p.xz+=delta/(dist+.01)*((rng+.3)*p.y*b+f*.52);
-    p.y=p.y*(1.-f*(.93-rng*.085))+b*(.5+rng*4.3);
-    tint.rgb=mix(tint.rgb,vec3(.20,.155,.16)*(.8+rng*.9),f)+vec3(1.2,.41,.02)*b;
-  }
-  gl_Position=mvp*vec4(p,1.0);
-  haze=smoothstep(43.,127.,gl_Position.w);
-}""","""#version 330
-in vec4 tint;
-in vec3 point;
-in vec3 scorch;
-flat in vec4 aperture;
-uniform vec2 viewport;
-flat in float code;
-in float haze;
-uniform float seconds;
-uniform vec3 hatch;
-out vec4 finalColor;
-float hash(vec2 p){return fract(sin(dot(p,vec2(41.23,123.78)))*7791.32);}
-float noise(vec2 p){
- vec2 i=floor(p), q=fract(p);
- q=q*q*(3.-2.*q);
- return mix(mix(hash(i),hash(i+vec2(1,0)),q.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1)),q.x),q.y);
-}
-float fbm(vec2 p){
- float n=0.,a=.53;
- for(int i=0;i<4;i++){n+=noise(p)*a;p=mat2(1.6,1.23,-1.23,1.6)*p+4.72;a*=.5;}
- return n;
-}
-void main(){
- if(aperture.w>.5 && 1./gl_FragCoord.w<aperture.z+1.25){
-    vec2 offset=(gl_FragCoord.xy-(aperture.xy*.5+.5)*viewport)/viewport.y;
-    float edge=length(offset*vec2(.78,1.));
-    if(edge<.096 && smoothstep(.058,.096,edge)<hash(floor(gl_FragCoord.xy))) discard;
- }
- if(hatch.z>0. && distance(point.xz,hatch.xy)<8.53) discard;
- vec3 C=tint.rgb;
- float grit=hash(floor(point.xz*31.));
- if(code==199.){
-    float w=sin(dot(point.xz,vec2(1.9,8.9))+seconds*1.54+sin(point.x*2.14-seconds));
-    float tw=sin(dot(point.xz,vec2(-3.,10.3))-seconds+cos(point.x*3.14));
-    float ripple=noise(point.xz*vec2(.83,3.1)+seconds*vec2(.21,-.31));
-    float swell=noise(point.zx*.48+seconds*.12);
-    C+=vec3(.13,.16,.17)*(.25+.26*w+.14*tw+.31*ripple+.36*swell)+vec3(.41,.39,.34)*smoothstep(2.1,2.85,tw+w+ripple);
- }else if(code==197.){
-    C+=.029*(grit-.5)+.086*(noise(point.xz*.35)-.5)+vec3(.1,.024,-.03)*(noise(point.zx*.09)-.5);
- }else if(code==196.) C+=.039*(grit-.5);
- else if(code>=210. && code<=217.){
-    vec3 normal=normalize(cross(dFdx(point),dFdy(point)));
-    float x=abs(dot(normal.xz,point.zx*vec2(-1.,1.)));
-    bool house=code>=216.;
-    vec2 panel=vec2(x*(house?2.9:2.72),point.y*(house?2.53:2.1));
-    vec2 st=fract(panel);
-    float cell=hash(floor(panel));
-    float border=code==211.? .044 : (house?.17:.119);
-    float glass=step(border,st.x)*step(st.x,1.-border)*step(.31,st.y)*step(st.y,.83);
-    if(code==212.) glass=step(.043,st.x)*step(st.x,.957)*step(.107,st.y)*step(st.y,.91);
-    vec3 window=mix(vec3(.16,.274,.33),vec3(.52,.68,.76),st.y*.62+cell*.45);
-    if(cell>.964) window=vec3(.91,.717,.445);
-    if(house && st.x>.465 && st.x<.51)window*=.42;
-    if(st.y>.77) window*=.65;
-    if(st.y<.11)C*=.85;
-    C=mix(C,window,glass);
-    C*=.81+.19*smoothstep(.0,1.2,point.y);
- }else if(code==202.) {
-    C*=.965+.055*cos(point.x*27.)+.033*cos(point.z*41.);
- }else if(code==203.){
-    C*=.947+.051*grit+.021*mod(floor(point.x*1.5)+floor(point.z*1.5),2.);
- }else if(code==209. && fract((abs(point.x)+abs(point.z))*6.)<.51)C=mix(C,vec3(1.),.47);
- if(scorch.z>=0.) {
-    float r=length(scorch.xy);
-    float d=scorch.z-.043*r;
-    float weight=(1.-smoothstep(25.,33.,r))*smoothstep(0.,.57,d);
-    vec2 v=scorch.xy;
-    float n=fbm(v*.63+fbm(v*.28));
-    float heat=(1.-smoothstep(.008,.051,abs(n-.48)))*(1.-smoothstep(.25,5.,d));
-    vec3 burnt=vec3(.184,.126,.141)*(.35+grit*.46+n)+vec3(1.,.27,.01)*heat;
-    C=mix(C,burnt,weight*.84);
-    C+=vec3(1.,.35,.041)*(1.-smoothstep(.08,.84,abs(d)))*(1.-smoothstep(28.,36.,r));
- }
- C=mix(C,vec3(.745,.819,.84),haze*.88);
- finalColor=vec4(C,1.);
-}""")
-    let hatchLoc=R.GetShaderLocation(shader,"hatch")
-    let secondsLoc=R.GetShaderLocation(shader,"seconds")
-    let blastLoc=R.GetShaderLocation(shader,"blast")
-    let viewportLoc=R.GetShaderLocation(shader,"viewport")
-    let focusLoc=R.GetShaderLocation(shader,"focus")
+    let crumbs=ResizeArray<struct(float*float)>()
+    let mutable aside=V.Zero
+    let streets=new Streets(painter)
+    let walkers=Walkers(painter)
+    let course=new Course.Course(painter,streets)
+    let screens=Screens(painter)
     let mutable yaw=0.32f
     let mutable pitch=0.86f
     let mutable zoom=37.f
     let mutable pan=V.Zero
     let mutable following=false
+    // What the camera shows; it follows the values above after a change of view.
+    let mutable zoomNow,pitchNow,yawNow,behindNow=37.f,0.86f,0.32f,0.f
+    let mutable heave=0.f
+    let mutable panNow=V.Zero
+    let mutable glide=1.f
+    let mutable shown'=struct(37.f,0.86f,0.32f,V.Zero,0.f)
     let mutable sight = -1
     let mutable cam=Camera3D()
     let mutable origin=0,0
-    let mutable tris,buildings,roads,water=0,0,0,0
     let mutable previous = -1
     let mutable near=[||]
-    let mutable tileCount=0
     member _.Strike=strike
+    /// A fixed frame time for recordings; zero follows the clock.
+    member _.Beat with set v=beat<-v
+    /// Where the vehicle was last drawn, in the space of its tile, and its heading.
+    member _.Stand=origin,stand,face,yaw
     member _.Fourth=fourth
     member _.Duel=duel
     member _.SetRuins points=ruins<-points
-    member _.Numbers=tris,buildings,roads,water,tileCount
-    member _.Timings=cache.Timings
-    member _.Uploads=cache.Uploads
+    member _.Numbers=painter.Numbers
+    member _.Timings=painter.Cache.Timings
+    member _.Uploads=painter.Cache.Uploads
+    /// Changes of the view are travelled, not cut.
+    member private _.Glide()=
+        shown'<-struct(zoomNow,pitchNow,yawNow,panNow,behindNow)
+        glide<-0.f
+    member private _.Ease(blocking)=
+        glide<-if blocking then 1.f else min 1.f (glide+elapsed()/0.85f)
+        let k=glide*glide*glide*(glide*(glide*6.f-15.f)+10.f)
+        let struct(z,p,y,q,b)=shown'
+        zoomNow<-exp(log z+(log zoom-log z)*k)
+        pitchNow<-p+(pitch-p)*k
+        yawNow<-if k>=1.f then yaw else y+atan2 (sin(yaw-y)) (cos(yaw-y))*k
+        panNow<-V.Lerp(q,pan,k)
+        behindNow<-b+((if following then 1.f else 0.f)-b)*k
     member _.Angle=yaw
     member _.Following=following
     member _.Sight=sight
-    member _.Follow()=
+    member this.Follow()=
+        this.Glide()
         following<-not following
         pan<-V.Zero
         sight<- -1
@@ -349,10 +308,24 @@ void main(){
         yaw<-if idx=12 then 0.74f else 0.46f
         pitch<-if idx=12 then 0.86f elif idx=11 then 0.39f else 0.47f
         zoom<-if idx=9 then 65.f elif idx=10 then 33.f elif idx=8 then 25.f elif idx=11 then 22.f elif idx=12 then 23.f else 21.f
+    /// Aim the free camera at any point of the country.
+    member _.Look(xy:float*float,turn,tip,range)=
+        let stop=net.Near(xy,6000.) |> Seq.minBy(fun k->distance net.Places[k].XY xy)
+        trip.Position stop
+        previous<- -1
+        following<-false
+        sight<- -1
+        let px,pz=trip.XY
+        previous<-trip.Here
+        near<-net.Near(net.Places[previous].XY,1250.)
+        pan<-V(float32(fst xy-px)*64.f,0.f,float32(snd xy-pz)*64.f)
+        yaw<-turn;pitch<-tip;zoom<-range
+    member _.Ride(turn,tip,range)=pan<-V.Zero;yaw<-turn;pitch<-tip;zoom<-range
+    member _.Drift(turn,dx,dz)=yaw<-yaw+turn;pan<-pan+V(dx,0.f,dz)
     member _.Zoom=zoom
     member _.Rotate f=yaw<-yaw+f
     member _.Scale f=zoom<-Math.Clamp(zoom*f,10.f,70.f)
-    member _.Home()=following<-false;sight<- -1;pan<-V.Zero;yaw<-0.32f;zoom<-37.f;pitch<-0.86f
+    member this.Home()=this.Glide();following<-false;sight<- -1;pan<-V.Zero;yaw<-0.32f;zoom<-37.f;pitch<-0.86f
     member _.Input()=
         let delta=R.GetMouseDelta()
         if CBool.op_Implicit(R.IsMouseButtonDown MouseButton.Right) then
@@ -373,127 +346,247 @@ void main(){
             pan<-pan-V(x*delta.X+y*delta.Y,0.f,x*delta.Y-y*delta.X)*zoom*0.0013f
         zoom<-Math.Clamp(zoom*exp(-0.15f*R.GetMouseWheelMove()),10.f,70.f)
     member _.Nearby=near
-    member private _.City(origin:int*int,center:V,p:V,z:float32,radius:int,blocking:bool,cut:bool,shock:float32)=
-        let tiles=cache.Pump(origin,radius,blocking)
-        tileCount<-tiles.Length
-        Rlgl.DisableBackfaceCulling()
-        tris<-0;buildings<-0;roads<-0;water<-0
-        R.SetShaderValue<float32>(shader,secondsLoc,(if strike.Active then strike.Age else float32(R.GetTime())),ShaderUniformDataType.Float)
-        R.SetShaderValue<Vector2>(shader,viewportLoc,v2 (R.GetRenderWidth()) (R.GetRenderHeight()),ShaderUniformDataType.Vec2)
-        let scars=ruins |> Array.map (local origin)
-        for (u,v),t in tiles do
-            let off=V(float32(u-fst origin)*unit,0.f,float32(v-snd origin)*unit)
-            let tileCenter=off+V(32.f,0.f,32.f)
-            if V.Distance(tileCenter,center)<z*1.35f+46.f then
-                t.Model |> Option.iter(fun m->
-                    attach m shader
-                    let spot=p-off
-                    let focus=if sight>=0 && cut then center-off else V(spot.X,(if cut then 1.f else 0.f),spot.Z)
-                    let hatch=if fourth.Active && fourth.Opening>0.f then V(spot.X,spot.Z,1.f) else V.Zero
-                    R.SetShaderValue<V>(shader,hatchLoc,hatch,ShaderUniformDataType.Vec3)
-                    let mutable blast=Vector4.Zero
-                    if shock>=0.f then blast<-Vector4(spot.X,spot.Z,shock,33.f)
-                    elif cut then
-                        for ruin in scars do
-                            if V.Distance(ruin,tileCenter)<80.f then
-                                let q=ruin-off
-                                blast<-Vector4(q.X,q.Z,10.f,33.f)
-                    R.SetShaderValue<Vector4>(shader,blastLoc,blast,ShaderUniformDataType.Vec4)
-                    R.SetShaderValue<V>(shader,focusLoc,focus,ShaderUniformDataType.Vec3)
-                    draw m (if cut then off else off-p) 0.f 1.f)
-                tris<-tris+t.Triangles;buildings<-buildings+t.Buildings;roads<-roads+t.Roads;water<-water+t.Water
-        Rlgl.DrawRenderBatchActive()
-        for _,id,xy,scale,angle in landmarks do
+    /// Landmarks near the focus, given in the drawing space of the shot.
+    member private _.Pieces(origin,shift:V,focus:V,shock:float32,impact:V,scars:V[],cinematic)=
+        [for _,id,xy,scale,angle in landmarks do
             let position=local origin xy
-            let distance=V.Distance(position,p)
-            let fallen=if shock>0.f && distance<33.f then ease 0.f 0.8f (shock-distance*0.043f) elif cut && Array.exists(fun q->V.Distance(position,q)<33.f) scars then 1.f else 0.f
-            if V.Distance(center,position)<105.f && fallen<1.f then
-                let basePos=if cut then position else position-p
+            let q=position+shift
+            let gap=V.Distance(position,impact)
+            let fallen=
+                if shock>0.f && gap<33.f then ease 0.f 0.8f (shock-gap*0.043f)
+                elif not cinematic && Array.exists(fun q->V.Distance(position,q)<33.f) scars then 1.f
+                else 0.f
+            if V.Distance(focus,q)<125.f && fallen<1.f then
                 if id=12 && fourth.Active && fourth.Opening>0.f then
-                    let original=(NativePtr.read models[id].Materials).Shader
-                    attach models[id] slide
+                    // The plaza parts along its own street axis.
                     for s in [-1.f;1.f] do
-                        R.SetShaderValue<float32>(slide,sideLoc,s,ShaderUniformDataType.Float)
-                        draw models[id] (basePos+orient V.UnitX 29.35f*(s*fourth.Opening*8.78f)) angle scale
-                    attach models[id] original
-                else draw models[id] basePos angle (scale*(1.f-fallen))
-        Rlgl.EnableBackfaceCulling()
+                        yield {piece models[id] (pose (q+orient V.UnitX 29.35f*(s*fourth.Opening*8.78f)) angle scale) with Slice=Vector4(0.87165f*s,-0.49013f*s,0.f,1.f);Grove=groves[id]}
+                else yield {piece models[id] (pose q angle (scale*(1.f-fallen))) with Grove=groves[id]}
+         let q=local origin marunouchi+shift
+         let gap=V.Distance(q-shift,impact)
+         let fallen=
+            if shock>0.f && gap<33.f then ease 0.f 0.8f (shock-gap*0.043f)
+            elif not cinematic && Array.exists(fun s->V.Distance(q-shift,s)<33.f) scars then 1.f
+            else 0.f
+         if V.Distance(focus,q)<150.f && fallen<1.f then yield piece station.Value (pose q 256.35f (1.f-fallen))
+         for struct(mesh,q) in spans.Around(origin,focus,shift) do yield {piece mesh (pose q 0.f 1.f) with Sheer=true}]
+    /// The city around a cinematic focus, drawn with that focus at the origin.
+    member private this.Stage(xy:float*float,reach,blocking,shock:float32,air:Light.Air)=
+        let tile=int(fst xy),int(snd xy)
+        let p=local tile xy
+        let hatch=if fourth.Active && fourth.Opening>0.f then Vector4(p.X,p.Z,1.f,0.f) else Vector4.Zero
+        let clock=if strike.Active then strike.Age elif duel.Active then duel.Age elif fourth.Active then fourth.Age else 0.f
+        painter.SetTraffic(streets.Still(tile))
+        painter.City(
+            {Origin=tile;Shift= -p;Focus=V.Zero;Reach=reach;Shadow=72.f;Frame=struct(Vector4.Zero,Vector4.Zero);Thin=[||];Hatch=hatch
+             Blast=(fun off->if shock>=0.f then Vector4(p.X-off.X,p.Z-off.Z,max 0.001f shock,33.f) else Vector4.Zero)
+             Air=air;Clock=clock;Pieces=this.Pieces(tile,-p,V.Zero,shock,p,[||],true)
+             Casters=(if strike.Active then strike.Casters elif fourth.Active then fourth.Casters else [])
+             Lines=(if strike.Active then strike.Lines elif fourth.Active then fourth.Lines else [||])
+             Bowl=(if duel.Active then Vector4(0.f,0.f,11.f,40.f) else Vector4.Zero)
+             Cuts=[||];Diorama=None;Chart=None},2,blocking)
     member _.WarmStrike()=
         if fourth.Active || duel.Active then fourth.Warm()
         let a,b=if duel.Active then duel.Target elif fourth.Active then Fourth.origin else strike.Source
         let timeout=Stopwatch.StartNew()
         let mutable n=0
         while n<9 && timeout.ElapsedMilliseconds<1250L do
-            n<-cache.Pump((int a,int b),1,false).Length
+            n<-painter.Cache.Pump((int a,int b),1,false).Length
             if n<9 then System.Threading.Thread.Sleep 2
     member this.Render(blocking)=
-        cache.ResetStats()
+        painter.Cache.ResetStats()
+        Rlgl.SetClipPlanes(0.3,1400.)
+        painter.Open()
+        let mutable grade=struct(0.55f,0.20f,1.06f,0.f)
         if duel.Active then
-            duel.Draw(fun shock->
-                let xy=duel.Target
-                let tile=int(fst xy),int(snd xy)
-                let p=local tile xy
-                strike.Horizon(xy,V.Zero)
-                this.City(tile,p,p,76.f,2,blocking,false,shock))
+            duel.Draw(fun shock->this.Stage(duel.Target,150.f,blocking,shock,Light.dusk))
+            grade<-struct(0.7f,0.30f,1.08f,0.f)
         elif fourth.Active then
-            fourth.Draw(fun ()->
-                let xy=Fourth.origin
-                let tile=int(fst xy),int(snd xy)
-                let p=local tile xy
-                this.City(tile,p,p,72.f,2,blocking,false,-1.f))
+            fourth.Draw(fun ()->this.Stage(Fourth.origin,145.f,blocking,-1.f,Light.day))
         elif strike.Active then
             if strike.Age>=4.16667f && strike.Age<10.f then
                 let a,b=strike.Target
-                cache.Pump((int a,int b),2,false) |> ignore
-            strike.Render(fun (a,b) shock->
-                let tile=int a,int b
-                let p=local tile (a,b)
-                strike.Horizon((a,b),V.Zero)
-                this.City(tile,p,p,76.f,2,blocking,false,shock))
+                painter.Cache.Pump((int a,int b),2,false) |> ignore
+            strike.Render(fun xy shock->this.Stage(xy,150.f,blocking,shock,Light.day))
         elif trip.Active && express trip.Path[trip.Index].Track then
             let leg=trip.Path[trip.Index]
+            if not abroad then
+                abroad<-true
+                if not blocking then painter.Keep()
             fourth.Ride(net.Places[leg.Src].XY,net.Places[leg.Dest].XY,float32 trip.Progress)
-        else this.Travel(blocking)
+        else
+            let far=trip.Active && (let k=trip.Path[trip.Index].Track.Kind in k=3 || k=4)
+            if far<>abroad then
+                abroad<-far
+                if not blocking then painter.Keep()
+            if far then
+                this.Voyage()
+                grade<-struct(0.55f,0.24f,1.06f,0.f)
+            else this.Travel(blocking)
+        painter.Fade<-max 0.f (painter.Fade-elapsed()*1.5f)
+        let struct(bloom,vignette,saturation,tilt)=grade
+        painter.Close(bloom,vignette,saturation,tilt)
+        Rlgl.SetClipPlanes(0.01,1000.)
     member private this.Travel(blocking)=
         if previous<>trip.Here then
             previous<-trip.Here
             near<-net.Near(net.Places[previous].XY,1250.)
             if sight<0 then pan<-V.Zero
         if trip.Active && sight>=0 then this.Home()
+        // The course needs the tiles around the vehicle; until they exist the plain line has to do.
+        if blocking then painter.Cache.Pump((let a,b=trip.XY in int a,int b),1,true) |> ignore
+        course.Span<-float(float32(cars()-1)*5.16f*Math.Clamp(zoom*0.0180f,0.55f,1.0f))
+        let laid=course.Update(trip,zoom,blocking)
         if following then
-            let desired= -MathF.PI/2.f+trip.Heading*MathF.PI/180.f
-            yaw<-yaw+atan2 (sin(desired-yaw)) (cos(desired-yaw))*(1.f-exp(-6.45f*min 0.1f (R.GetFrameTime())))
+            let direction=if laid then (let struct(_,h,_)=course.Pose(origin,-1.5,1.f) in h) else trip.Heading
+            let desired= -MathF.PI/2.f+direction*MathF.PI/180.f
+            let turn=atan2 (sin(desired-yaw)) (cos(desired-yaw))*(1.f-exp(-5.f*elapsed()))
+            yaw<-if blocking then desired else yaw+Math.Clamp(turn,-1.9f*elapsed(),1.9f*elapsed())
+        this.Ease blocking
         let px,py=trip.XY
         let x,z=int(px+float pan.X/64.),int(py+float pan.Z/64.)
         origin<-x,z
-        let p=local origin trip.XY
+        let p=if laid then (let struct(q,_,_)=course.Pose(origin,0.,1.f) in V(q.X,0.f,q.Z)) else local origin trip.XY
+        if course.Jolt<>Vector2.Zero then
+            jolt<-if blocking || course.Jolt.Length()>40.f then V.Zero else jolt+V(course.Jolt.X,0.f,course.Jolt.Y)
+            course.Jolt<-Vector2.Zero
+        jolt<-jolt*exp(-1.6f*elapsed())
+        let zoom,pitch,yaw,pan=zoomNow,pitchNow,yawNow,panNow
         let eye=V(sin yaw*cos pitch,sin pitch,cos yaw*cos pitch)
-        let center=p+pan+(if following then V.UnitY*1.18f-eye*1.67f else V.Zero)
+        // On the great bridges the camera climbs with the vehicle.
+        let climbed=if laid then (let struct(q,_,_)=course.Pose(origin,0.,1.f) in max 0.f (q.Y-1.25f)) else 0.f
+        heave<-if blocking then climbed else heave+(climbed-heave)*(1.f-exp(-3.2f*elapsed()))
+        let center=p+jolt+pan+(V.UnitY*1.18f-eye*1.67f)*behindNow+V.UnitY*heave
         cam<-Camera3D(center+eye*zoom,center,V.UnitY,44.f,CameraProjection.Perspective)
-        R.ClearBackground(rgb 0x57c7d6)
-        if pitch<0.78f then R.DrawRectangleGradientV(0,0,R.GetScreenWidth(),R.GetScreenHeight()/2,rgb 0x61b1e2,rgb 0xf2faf1)
-        R.BeginMode3D(cam)
-        if pitch<0.78f || zoom>49.f then strike.Horizon(trip.XY,p)
-        this.City(origin,center,p,zoom,(if zoom>46.f || pitch<0.61f then 2 else 1),blocking,true,-1.f)
-        Rlgl.DisableBackfaceCulling()
+        Rlgl.SetClipPlanes(float(zoom*0.05f),1500.)
+        let dt=elapsed()
+        let scars=ruins |> Array.map(local origin)
+        // Ships and aircraft have their own picture. In a town their passenger is on foot.
+        let shape=match trip.Model with 4 | 5->2 | m->m
+        let rail=shape=1
+        // A train waits where there is track for it; at a station below ground the traveller is on foot.
+        let parked=
+            if not rail || trip.Active || laid || painter.Cache.Tiles.Count<9 then [||] else
+            let k=Math.Clamp(zoom*0.0135f,0.52f,0.74f)
+            let struct(place,tiles,size,_,_)=waiting
+            if place<>trip.Here || tiles<>painter.Cache.Tiles.Count || abs(size-k)>0.03f then
+                waiting<-struct(trip.Here,painter.Cache.Tiles.Count,k,origin,streets.Park(origin,p,trip.Heading,5.16f*k,cars()))
+            let struct(_,_,_,o,cars)=waiting
+            let shift=V(float32(fst o-fst origin)*unit,0.f,float32(snd o-snd origin)*unit)
+            cars |> Array.map(fun struct(q,a)->struct(q+shift,a))
+        let shape,rail=if rail && not trip.Active && not laid && parked.Length=0 then 2,false else shape,rail
+        // Vehicles keep to the drawn track or lane when one runs alongside.
+        let heading=trip.Heading
+        let snap=if laid || shape=2 || parked.Length>0 then V.Zero else streets.Snap(origin,p,heading,rail,(if rail then 1.3f else 0.85f))
+        // Away from the road the traveller is on foot.
+        let shape=if shape=0 && not trip.Active && not laid && snap=V.Zero && painter.Cache.Tiles.Count>8 then 2 else shape
+        aside<-if blocking then snap else V.Lerp(aside,snap,1.f-exp(-9.f*dt))
+        let scale=
+            match shape with
+            | 0->Math.Clamp(zoom*0.0120f,0.40f,0.62f)   // from life size to half as large again
+            | 1->Math.Clamp(zoom*0.0135f,0.52f,0.74f)
+            | 2->Math.Clamp(zoom*0.0110f,0.26f,0.50f)
+            | _->Math.Clamp(zoom*0.0240f,0.5f,1.0f)
+        let base'=
+            if laid then (let struct(q,_,_)=course.Pose(origin,0.,scale) in q)
+            elif parked.Length>0 then (let struct(q,_)=parked[0] in q)
+            else p+aside+V.UnitY*(if aside.Y=0.f then 0.05f else 0.f)
+        rear<-base'
+        let vehicle=
+            if sight>=0 then []
+            elif laid then
+                crumbs.Clear()
+                [for car in 0..(if course.Rail then cars()-1 else 0) do
+                    let struct(q,angle,m)=course.Pose(origin,float(float32 car*5.16f*scale),scale)
+                    if car=0 then stand<-q;face<-angle
+                    yield if course.Rail then piece (coach car) (Matrix4x4.CreateRotationY(about car*MathF.PI/180.f)*m) else piece models[0] m]
+            elif parked.Length>0 then
+                [for car,struct(q,angle) in Array.indexed parked do
+                    if rear=base' then
+                        stand<-q;face<-angle
+                    rear<-q
+                    yield piece (coach car) (pose (q+V.UnitY*0.02f) (angle+about car) scale)]
+            elif rail then
+                let px,py=trip.XY
+                let jump=crumbs.Count>0 && (let struct(x,y)=crumbs[crumbs.Count-1] in abs(x-px)+abs(y-py)>0.12)
+                if crumbs.Count=0 || jump || moving<>trip.Active then
+                    crumbs.Clear()
+                    for struct(x,y) in streets.Trace(origin,p+V(snap.X,0.f,snap.Z),heading,26.f) do
+                        crumbs.Add(struct(x-float snap.X/64.,y-float snap.Z/64.))
+                    moving<-trip.Active
+                if crumbs.Count=0 || (let struct(x,y)=crumbs[crumbs.Count-1] in abs(x-px)+abs(y-py)>0.0008) then crumbs.Add(struct(px,py))
+                if crumbs.Count>4000 then crumbs.RemoveRange(0,2000)
+                let length=5.16f*scale
+                // Each carriage finds the rail nearest to where the one in front leads it.
+                let mutable carry=aside
+                [for car in 0..cars()-1 do
+                    let centre,angle=streets.Behind(origin,crumbs,p,heading,float32 car*length)
+                    let guess=centre+V(carry.X,0.f,carry.Z)
+                    let fix=streets.Snap(origin,guess,angle,true,0.34f)
+                    if car>0 then carry<-V(carry.X+fix.X,(if fix.Y=0.f then carry.Y else fix.Y),carry.Z+fix.Z)
+                    let q=centre+carry
+                    if car=0 then stand<-q;face<-angle
+                    rear<-q
+                    yield piece (coach car) (pose (q+V.UnitY*0.02f) (angle+about car) scale)]
+            else
+                stand<-base';face<-trip.Heading
+                [piece models[shape] (pose (base'+V.UnitY*0.02f) trip.Heading scale)]
+        if not rail then crumbs.Clear()
+        // A waiting train is not seen through the roof of its platform; a moving one is never lost.
+        let vehicle=vehicle |> List.map(fun p->{p with Ghost=(parked.Length=0)})
+        let vehicle=if laid && sight<0 then vehicle@course.Pieces origin else vehicle
+        let cuts=if laid && sight<0 then course.Cuts origin else [||]
+        // Points on the vehicle that should stay in sight.
+        let spots=
+            if sight>=0 || vehicle.IsEmpty then [||] else
+            let up=V.UnitY*0.24f*scale
+            match shape with
+            | 1->[|for i in 0..8 do
+                    let q=
+                        if laid then (let struct(q,_,_)=course.Pose(origin,float(float32 i*2.4f*scale-1.9f*scale),scale) in q)
+                        elif parked.Length>0 then (let struct(q,_)=parked[i*parked.Length/9] in q)
+                        else V.Lerp(base',rear,float32 i/8.f)
+                    // Below the ground only the way in from above matters.
+                    yield V(q.X,max 0.f q.Y,q.Z)+up|]
+            | 0->[|for s in [-0.8f;0.f;0.8f] do
+                    let q=if laid then (let struct(q,_,_)=course.Pose(origin,float(s*scale),scale) in q) else base'
+                    yield q+up|]
+            | _->[|base'+up|]
         // Approaches to the new lines are visible from either endpoint.
-        for e in net.Works do
-            let a,b=local origin e.Curve[0],local origin e.Curve[1]
-            let fromPoint,toPoint=if V.DistanceSquared(a,p)<V.DistanceSquared(b,p) then a,b else b,a
-            if V.DistanceSquared(fromPoint,p)<6400.f then
-                let dir=V.Normalize(toPoint-fromPoint)
-                let across=V(dir.Z,0.f,-dir.X)
-                let far=fromPoint+dir*(min 75.f (V.Distance(a,b)))
-                for s in [-1.f;1.f] do
-                    let v=across*0.28f*s+V.UnitY*0.24f
-                    ray (fromPoint+v) (far+v) 0.064f (rgb 0xfac95c)
-                for k in 0..min 82 (int(V.Distance(fromPoint,far)/0.89f)) do
-                    let q=fromPoint+dir*(float32 k*0.89f)+V.UnitY*0.17f
-                    ray (q-across*0.45f) (q+across*0.45f) 0.064f (rgb 0x353447)
+        let works=
+            [for e in net.Works do
+                let a,b=local origin e.Curve[0],local origin e.Curve[1]
+                for start,finish in [a,b;b,a] do
+                    if V.DistanceSquared(start,p)<40000.f then
+                        let dir=finish-start
+                        yield piece viaduct.Value (Matrix4x4.CreateRotationY(MathF.Atan2(-dir.Z,dir.X))*Matrix4x4.CreateTranslation start)]
+        R.BeginMode3D(cam)
+        let wide=zoom>46.f || pitch<0.61f
+        painter.SetTraffic(Array.append (streets.Drive(origin,p+pan,dt,(if zoom<50.f then 62.f else 90.f),(if laid then course.Lane origin else [||]))) (if zoom<62.f then walkers.Walk(origin,p+pan,dt,min 52.f (24.f+zoom*0.8f)) else [||]))
+        painter.City(
+            {Origin=origin;Shift=V.Zero;Focus=V(center.X,0.f,center.Z);Reach=(if wide then 190.f else 105.f)
+             Shadow=Math.Clamp(zoom*1.32f+10.f+(0.9f-min 0.9f pitch)*34.f,26.f,96.f)
+             Frame=(if spots.Length=0 then struct(Vector4.Zero,Vector4.Zero)
+                    else struct(Vector4(spots[0],0.35f*scale),Vector4(spots[spots.Length-1],0.f)))
+             Thin=screens.Find(origin,spots,cam.Position,0.42f*scale,(if blocking then 9.f else dt))
+             Hatch=Vector4.Zero
+             Blast=(fun off->
+                let c=off+V(32.f,0.f,32.f)
+                match scars |> Array.tryFind(fun q->V.Distance(q,c)<80.f) with
+                | Some q->Vector4(q.X-off.X,q.Z-off.Z,10.f,33.f)
+                | None->Vector4.Zero)
+             Air=Light.day;Clock=float32(R.GetTime());Pieces=vehicle@works@this.Pieces(origin,V.Zero,center,-1.f,V.Zero,scars,false)
+             Casters=[];Lines=[||];Bowl=Vector4.Zero;Cuts=cuts;Diorama=None;Chart=None},(if wide then 2 else 1),blocking)
+        Rlgl.DisableBackfaceCulling()
         // Streets and tracks follow the ground, with a cutaway at the active stop.
         Rlgl.DrawRenderBatchActive()
         if trip.Ready then
-            for ix in trip.Index..min (trip.Index+18) (trip.Path.Length-1) do
+            seq{trip.Index..trip.Path.Length-1} |> Seq.tryFind(fun i->let k=trip.Path[i].Track.Kind in k=3 || k=4) |> Option.iter(fun i->
+                let leg=trip.Path[i]
+                voyage.Prepare(net.Places[leg.Src].XY,net.Places[leg.Dest].XY,(leg.Track.Kind=4)))
+            trip.Path |> Array.tryFind(fun leg->express leg.Track) |> Option.iter(fun leg->fourth.Prepare(net.Places[leg.Src].XY,net.Places[leg.Dest].XY))
+            if not laid then
+             for ix in trip.Index..min (trip.Index+18) (trip.Path.Length-1) do
                 let e=trip.Path[ix].Track
                 let path=e.Curve
                 for i in 1..path.Length-1 do
@@ -510,20 +603,47 @@ void main(){
                             R.DrawTriangle3D(a-m+d,a+m+d,b+m+d,gold)
                             R.DrawTriangle3D(b+m+d,b-m+d,a-m+d,gold)
         Rlgl.DrawRenderBatchActive()
-        let scale=Math.Clamp(zoom*(if trip.Model=1 then 0.033f else 0.036f),0.4f,0.83f)
-        let shadow=orient V.UnitX trip.Heading*scale*(if trip.Model=1 then 1.95f else 1.47f)
-        let basePos=p+V(-0.19f,0.214f,0.23f)
-        if sight>=0 then ()
-        elif trip.Model<2 then R.DrawCapsule(basePos-shadow,basePos+shadow,0.57f*scale,12,6,Color(19,34,49,104))
-        else R.DrawCylinder(basePos,0.82f*scale,0.82f*scale,0.04f,32,Color(44,64,66,120))
-        Rlgl.DrawRenderBatchActive()
         Rlgl.EnableBackfaceCulling()
-        if sight<0 then draw models[trip.Model] (p+V.UnitY*0.27f) trip.Heading scale
+        R.EndMode3D()
+    /// Over the sea or through the air, on the relief map of the country.
+    member this.Voyage()=
+        if trip.Active && sight>=0 then this.Home()
+        let leg=trip.Path[trip.Index]
+        let air=leg.Track.Kind=4
+        let struct(y,turn,slope,k)=voyage.Course(net.Places[leg.Src].XY,net.Places[leg.Dest].XY,air,float32 trip.Progress)
+        if following then
+            let desired=turn-MathF.PI/2.f
+            yaw<-yaw+atan2 (sin(desired-yaw)) (cos(desired-yaw))*(1.f-exp(-3.f*elapsed()))
+        this.Ease false
+        let zoom,pitch,yaw=zoomNow,pitchNow,yawNow
+        let px,py=trip.XY
+        origin<-int px,int py
+        stand<-V((float32(px-floor px))*64.f,y,(float32(py-floor py))*64.f)
+        face<-turn*180.f/MathF.PI
+        pan<-V.Zero
+        // Have the town at the other end ready for the landing.
+        if trip.Progress>0.35 then painter.Cache.Pump((let a,b=net.Places[leg.Dest].XY in int a,int b),1,false) |> ignore
+        let tilt=Math.Clamp(pitch,0.16f,1.2f)
+        let eye=V(sin yaw*cos tilt,sin tilt,cos yaw*cos tilt)
+        let center=V(0.f,y+0.5f,0.f)
+        cam<-Camera3D(center+eye*Math.Clamp(6.f+zoom*0.36f,8.f,60.f),center,V.UnitY,44.f,CameraProjection.Perspective)
+        Rlgl.SetClipPlanes(0.2,1600.)
+        R.BeginMode3D(cam)
+        voyage.Draw(cam,(if air then airliner else ferry).Value,y,turn,slope,k,float32(R.GetTime()%3600.))
         R.EndMode3D()
     member _.Labels(hud:Hud,choose:int->unit)=
         let w,h=float32(R.GetScreenWidth()),float32(R.GetScreenHeight())
-        if zoom>40.f then
-            let pos=R.GetWorldToScreen(local origin trip.XY+V.UnitY*1.8f,cam)
+        if abroad && trip.Active then
+            let leg=trip.Path[trip.Index]
+            for i,col in [leg.Dest,orange;leg.Src,teal] do
+                let q=voyage.Where net.Places[i].XY
+                let s=R.GetWorldToScreen(q,cam)
+                // Right under the craft a label would only cover it.
+                if q.X*q.X+q.Z*q.Z>26.f && V.Dot(q-cam.Position,cam.Target-cam.Position)>0.f && s.X>150.f && s.X<w-190.f && s.Y>125.f && s.Y<h-190.f then
+                    hud.Marker(net.City(i).Name,s,col,ignore)
+        else
+        if zoom>30.f then
+            let pos=R.GetWorldToScreen((if course.Live then stand else local origin trip.XY)+V.UnitY*1.8f,cam)
             R.DrawCircleV(pos,8.f,white)
             R.DrawCircleV(pos,5.f,orange)
         let labels=ResizeArray<Vector2>()
@@ -544,8 +664,12 @@ void main(){
     interface IDisposable with
         member _.Dispose()=
             (fourth:>IDisposable).Dispose()
-            R.UnloadShader slide
             (strike:>IDisposable).Dispose()
-            (cache:>IDisposable).Dispose()
-            for m in models do R.UnloadModel m
-            R.UnloadShader shader
+            (course:>IDisposable).Dispose()
+            (voyage:>IDisposable).Dispose()
+            (streets:>IDisposable).Dispose()
+            (painter:>IDisposable).Dispose()
+            if viaduct.IsValueCreated then Gpu.free viaduct.Value
+            for m in models do Gpu.free m
+            spans.Close()
+            for m in [ferry;airliner] do if m.IsValueCreated then Gpu.free m.Value

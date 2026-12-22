@@ -248,7 +248,9 @@ type Game(net:Network,trip:Trip,view:View,hud:Hud,audio:Audio.Audio,testing)=
                     let x=ww*0.78f+290.f*(1.f-Spectacle.ease 20.97f 21.2f t)
                     let y=hh*0.68f
                     let fs=min 63.f (ww*0.049f)
-                    hud.Center("軌 道 建 設 重 機",x,y-48.f,20.f,ink)
+                    for i in [-2.f;0.f;2.f] do
+                        for j in [-2.f;0.f;2.f] do hud.Center("軌 道 建 設 重 機",x+i,y-48.f+j,20.f,ink)
+                    hud.Center("軌 道 建 設 重 機",x,y-48.f,20.f,cream)
                     for i in [-4.f;0.f;4.f] do
                         for j in [-4.f;0.f;4.f] do hud.Center("筑嶺四号",x+i,y+j,fs,band)
                     hud.Center("筑嶺四号",x,y+2.f,fs,orange)
@@ -371,14 +373,18 @@ type Game(net:Network,trip:Trip,view:View,hud:Hud,audio:Audio.Audio,testing)=
             hud.Text(hud.Fit((if e.Kind=0 then line else sprintf "%s  ・  %s" mode[e.Kind] (km e.Meters)),16.f,r-left-509.f),left+105.f,y+72.f,16.f,muted)
             let last=trip.Path[trip.Path.Length-1].Dest
             let total=Array.sumBy(fun (l:Leg)->l.Track.Meters) trip.Path
-            let destination=sprintf "%s 着   約 %s" (clip 11 net.Places[last].Name) (km total)
+            // What is still ahead, counting down on the way.
+            let ahead=
+                if not trip.Active then total
+                else (Array.sumBy(fun (l:Leg)->l.Track.Meters) trip.Path[i+1..])+e.Meters*(1.-trip.Progress)
+            let destination=sprintf "%s   %s %s" (clip 11 net.Places[last].Name) (if trip.Active then "あと" else "着   約") (km ahead)
             hud.Panel(left+10.f,y-45.f,340,36,ink,0.8f)
             hud.Center(destination,left+180.f,y-27.f,17.f,white)
             if trip.Active then
-                action (sprintf "%d倍" trip.Speed) (r-387.f) (y+14.f) 72 gold ink trip.ChangeSpeed
-                action (if trip.Stopping then "下車取消" else "次で降りる") (r-306.f) (y+14.f) 139 teal white trip.RequestStop
-                action (if trip.Paused then "再開" else "一時停止") (r-157.f) (y+14.f) 140 ink white progress
-                normal "到着までスキップ" (r-216.f) (y+61.f) 199 (fun ()->trip.Skip();if trip.Reward<>"" then announce trip.Reward)
+                action (sprintf "%d倍" trip.Speed) (r-387.f) (y+9.f) 72 gold ink trip.ChangeSpeed
+                action (if trip.Stopping then "下車取消" else "次で降りる") (r-306.f) (y+9.f) 139 teal white trip.RequestStop
+                action (if trip.Paused then "再開" else "一時停止") (r-157.f) (y+9.f) 140 ink white progress
+                hud.Button("到着までスキップ",r-216.f,y+58.f,199,32,cream,ink,fun ()->trip.Skip();if trip.Reward<>"" then announce trip.Reward)
                 hud.Panel(left+20.f,h-29.f,bottomW-40,5,rgb 0xe4d8c2,1.f)
                 hud.Panel(left+20.f,h-29.f,max 3 (int((float i+trip.Progress)/float trip.Path.Length*float(bottomW-40))),5,orange,1.f)
             else

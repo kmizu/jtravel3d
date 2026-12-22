@@ -9,6 +9,7 @@ open Rail3D.Journey
 open Rail3D.Atlas
 
 let audit (net:Network) (archive:Archive) folder =
+    let library=Rail3D.Survey.Library(archive,fallback)
     let require cond msg=if not cond then failwith msg
     let pref=HashSet<string>()
     let connected=Queue<int>()
@@ -48,9 +49,11 @@ let audit (net:Network) (archive:Archive) folder =
     for _,cities in net.Towns |> Array.indexed |> Array.groupBy(fun (_,c)->c.Pref) do
         let i,city=cities |> Array.maxBy(fun (i,c)->net.Stops(i).Count)
         let x,y=net.Places[net.Anchor i].XY
-        let g,b,r,w,io,cpu=build archive (int x) (int y)
+        let g=build library (int x) (int y)
+        library.Trim(int x,int y,2)
+        let b,r,w,io,cpu=g.Buildings,g.Roads,g.Waters,g.IO,g.CPU
         if b=0 || r=0 then
-            printfn "COVERAGE %s %.4f %.4f roads=%d buildings=%d, surrounding tiles %A" city.Name x y r b [for dx in -1..1 do for dz in -1..1 do let _,n,_,_,_,_=build archive (int x+dx) (int y+dz) in yield n]
+            printfn "COVERAGE %s %.4f %.4f roads=%d buildings=%d, surrounding tiles %A" city.Name x y r b [for dx in -1..1 do for dz in -1..1 do yield (build library (int x+dx) (int y+dz)).Buildings]
         require (g.Count>0 && r>0 && b>0) ("Missing ground or roads in "+city.Name)
         table.Add(sprintf "%s,%s,%d,%d,%d,%d,%.3f,%.3f" city.Pref city.Name b r w (g.Count/3) io cpu)
     File.WriteAllLines(Path.Combine(folder,"prefectures.csv"),table)
@@ -58,7 +61,8 @@ let audit (net:Network) (archive:Archive) folder =
     if archive.HasUrban then
         for pref,district,station in [("東京都","千代田区","東京駅");("大阪府","大阪市北区","大阪駅");("京都府","京都市下京区","京都駅")] do
             let x,y=net.Places[net.Find(pref,district,station,0)].XY
-            let g,b,_,_,_,_=build archive (int x) (int y)
+            let g=build library (int x) (int y)
+            let b=g.Buildings
             require (g.Surveyed>0) ("missing PLATEAU "+station)
             printfn "PASS PLATEAU %s %d/%d height attributes" station g.Surveyed b
         let mutable count,heights=0,0
@@ -99,6 +103,6 @@ let audit (net:Network) (archive:Archive) folder =
     use file=new BinaryWriter(File.Create(Path.Combine(folder,"Matsue.mesh")))
     for x in -1..1 do
         for z in -1..1 do
-            let g,_,_,_,_,_=build archive (fst origin+x) (snd origin+z)
+            let g=build library (fst origin+x) (snd origin+z)
             g.Write(file,V(float32 x*unit,0.f,float32 z*unit)-off)
     printfn "PASS Blender mesh export"

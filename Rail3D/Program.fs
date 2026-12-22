@@ -22,7 +22,7 @@ let runGame args =
     let robot=Array.contains "--fourth" args
     let duel=Array.contains "--duel" args
     let showcase=Array.contains "--showcase" args
-    let test=showcase || duel || robot || demo || paced || film || Array.contains "--benchmark" args || Array.contains "--smoke" args
+    let test=showcase || duel || robot || demo || paced || film || Array.contains "--benchmark" args || Array.contains "--smoke" args || Array.contains "--look" args || Array.contains "--ride" args
     let validation=Array.contains "--validate" args
     let quick=Array.contains "--smoke" args
     let folder=Path.Combine(cwd,"reports")
@@ -37,6 +37,10 @@ let runGame args =
         try checkMap extra; Some(new Archive(extra))
         with ex->printfn "WARNING PLATEAU disabled: %s" ex.Message;None
     use disposeUrban={new IDisposable with member _.Dispose()=urban |> Option.iter(fun a->(a:>IDisposable).Dispose())}
+    if Array.contains "--census" args then
+        use data=new Archive("maps/japan.pmtiles")
+        Rail3D.Realm.census data "maps/cover.png"
+        Environment.Exit(0)
     if validation then
         use data=new Archive("maps/japan.pmtiles",?urban=urban)
         let net=Network("maps")
@@ -49,7 +53,7 @@ let runGame args =
         Rail3D.Verify.audit net data folder
         Rail3D.Rules.Match(net,true).Audit()
         Environment.Exit(0)
-    R.SetConfigFlags(ConfigFlags.HighDpiWindow ||| ConfigFlags.Msaa4xHint ||| (if test then ConfigFlags.HiddenWindow ||| ConfigFlags.UndecoratedWindow ||| ConfigFlags.AlwaysRunWindow else ConfigFlags.ResizableWindow))
+    R.SetConfigFlags(ConfigFlags.HighDpiWindow ||| (if test then ConfigFlags.HiddenWindow ||| ConfigFlags.UndecoratedWindow ||| ConfigFlags.AlwaysRunWindow else ConfigFlags.ResizableWindow))
     R.InitWindow(width,height,"レール日和 3D  /  NIPPON RAIL")
     let icons=[|16;32;48;256|] |> Array.map(fun size->R.LoadImage(sprintf "assets/chikurei-%d.png" size))
     try
@@ -63,8 +67,11 @@ let runGame args =
     if not test || paced then R.SetTargetFPS(60)
     let run()=
         use archive=new Archive("maps/japan.pmtiles",?urban=urban)
+        if test then printfn "START %-12s %.0f ms" "window" clock.Elapsed.TotalMilliseconds
         use hud=new Hud()
+        if test then printfn "START %-12s %.0f ms" "letters" clock.Elapsed.TotalMilliseconds
         use audio=new Audio((not test || quick || paced || showcase),test)
+        if test then printfn "START %-12s %.0f ms" "sound" clock.Elapsed.TotalMilliseconds
         if quick then audio.Check()
         let task=System.Threading.Tasks.Task.Run(fun ()->Network("maps"))
         let loading title =
@@ -83,12 +90,15 @@ let runGame args =
             closed
         if not test || paced then
             while not task.IsCompleted && not(closing()) do
-                R.BeginDrawing()
+                Rail3D.Gpu.Frame.start()
                 loading "全国の路線図を準備中…"
-                R.EndDrawing()
+                Rail3D.Gpu.Frame.finish()
+        let mark name=if test then printfn "START %-12s %.0f ms" name clock.Elapsed.TotalMilliseconds
         let net=task.Result
+        mark "network"
         let trip=Trip(net,test)
         use view=new View(net,trip,archive)
+        mark "view"
         let ui=Game(net,trip,view,hud,audio,test)
         if paced then R.SetMasterVolume(0.f)
         let anthemClock=Stopwatch()
@@ -107,22 +117,22 @@ let runGame args =
                 anthemClock.Reset()
             audio.Cinema(ui.Cinema.Music,not paced && trip.Sound)
             audio.Update(zone(net.City trip.Here),not paced && trip.Sound)
-            R.BeginDrawing()
+            Rail3D.Gpu.Frame.start()
             if not ui.Cinema.Active then view.Render(false)
             ui.Draw()
             audio.Effects(trip,ui.Table)
-            R.EndDrawing()
+            Rail3D.Gpu.Frame.finish()
         if not test || paced then
             // Compile the city shader and upload the first neighbourhood behind the splash.
             let init=Stopwatch.StartNew()
             let mutable waiting=true
             while waiting && not(closing()) do
-                R.BeginDrawing()
+                Rail3D.Gpu.Frame.start()
                 view.Render(false)
                 let _,_,_,_,n=view.Numbers
                 waiting<-n<9 && init.ElapsedMilliseconds<1600L
                 loading "出発地の街並みを準備中…"
-                R.EndDrawing()
+                Rail3D.Gpu.Frame.finish()
             if paced then printfn "TEST loading %.1fms total, first neighbourhood %.1fms" clock.Elapsed.TotalMilliseconds init.Elapsed.TotalMilliseconds
         if test then Rail3D.Harness.run args folder clock net trip view hud ui audio playFrame
         else

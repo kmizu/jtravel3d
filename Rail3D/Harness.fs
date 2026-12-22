@@ -32,6 +32,7 @@ let run args folder (clock:Stopwatch) (net:Network) (trip:Trip) (view:View) (hud
     let quick=Array.contains "--smoke" args
     let button draw name=hud.TestButton name;draw();draw()
     let theater draw title=button draw "シアター";button draw title
+    let look=args |> Array.tryFindIndex((=) "--look")
     let mutable previousPause=GC.GetTotalPauseDuration()
     let costs()=
         let count,ms=view.Uploads
@@ -39,15 +40,47 @@ let run args folder (clock:Stopwatch) (net:Network) (trip:Trip) (view:View) (hud
         let delta=(pause-previousPause).TotalMilliseconds
         previousPause<-pause
         sprintf ",%d,%.4f,%.4f" count ms delta
-    if showcase || quick then
+    if look.IsSome then
+        // --look "name:lon,lat,yaw,pitch,zoom[,frames,yaw,x,z per frame]" ... renders stills without the interface.
+        for spec in args[look.Value+1..] |> Array.takeWhile(fun a->not(a.StartsWith "--")) do
+            let name,rest=let k=spec.IndexOf ':' in spec[..k-1],spec[k+1..]
+            let v=rest.Split ',' |> Array.map(fun s->Double.Parse(s,Globalization.CultureInfo.InvariantCulture))
+            let clock=Stopwatch.StartNew()
+            view.Look(project v[0] v[1],float32 v[2],float32 v[3],float32 v[4])
+            if name.StartsWith "ride" then
+                // Follow the stop's own vehicle instead of the free point.
+                view.Ride(float32 v[2],float32 v[3],float32 v[4])
+            let frames=if v.Length>5 then int v[5] else 0
+            for i in 0..max 1 frames do
+                // Optional drift per frame: yaw, x, z.
+                if i>0 && v.Length>8 then view.Drift(float32 v[6],float32 v[7],float32 v[8])
+                Rail3D.Gpu.Frame.start();view.Render(true)
+                if i>0 || frames=0 then
+                    let img=Rail3D.Gpu.Frame.picture()
+                    if frames>0 || i=1 then R.ExportImage(img,Path.Combine(folder,(if frames>0 then sprintf "%s-%03d.png" name i else name+".png"))) |> ignore
+                    R.UnloadImage img
+                Rail3D.Gpu.Frame.finish()
+            let t,b,r,w,n=view.Numbers
+            printfn "LOOK %s %d triangles, %d buildings, %d roads, %d tiles, %.0f ms" name t b r n clock.Elapsed.TotalMilliseconds
+            if Array.contains "--passes" args then
+                Gpu.Clock.On<-true
+                for _ in 1..90 do Gpu.Frame.start();view.Render(false);Gpu.Frame.finish()
+                Gpu.Clock.On<-false
+                printfn "PASS %s %s" name (Gpu.Clock.report())
+            if Array.contains "--memory" args then
+                for line in Gpu.inventory() do printfn "%s" line
+        let io,cpu,gpu=Array.unzip3(view.Timings.ToArray())
+        stats "tile build" cpu
+        stats "tile upload" gpu
+    elif showcase || quick then
         let draw()=
-            R.BeginDrawing()
+            Rail3D.Gpu.Frame.start()
             if not ui.Cinema.Active then view.Render(false)
             ui.Draw()
-            R.EndDrawing()
+            Rail3D.Gpu.Frame.finish()
         let shot name=
             draw()
-            let img=R.LoadImageFromScreen()
+            let img=Rail3D.Gpu.Frame.picture()
             R.ExportImage(img,Path.Combine(folder,sprintf "%s-%d.png" name width)) |> ignore
             R.UnloadImage img
         let tap=button draw
@@ -70,7 +103,7 @@ let run args folder (clock:Stopwatch) (net:Network) (trip:Trip) (view:View) (hud
         tap "ライセンスを開く"
         tap "閉じる"
         tap "全国自由旅行"
-        R.BeginDrawing();view.Render(true);R.EndDrawing()
+        Rail3D.Gpu.Frame.start();view.Render(true);Rail3D.Gpu.Frame.finish()
         shot "Travel"
         tap "全国地図"
         shot "Japan"
@@ -82,18 +115,18 @@ let run args folder (clock:Stopwatch) (net:Network) (trip:Trip) (view:View) (hud
         tap "閉じる"
         if ui.Cinema.Active || ui.Screen<>World || hud.Measure("　",20.f)<>20.f then failwith "Navigation or spacing"
         printfn "PASS Cinema, settings, attribution, album, map, theater and glyph spacing"
-    if showcase then ()
+    if showcase || look.IsSome then ()
     elif duel then
         let f=view.Duel
         let saveFrame name=
-            let img=R.LoadImageFromScreen()
+            let img=Rail3D.Gpu.Frame.picture()
             R.ExportImage(img,Path.Combine(folder,name+".png")) |> ignore
             R.UnloadImage img
         let draw()=
-            R.BeginDrawing()
+            Rail3D.Gpu.Frame.start()
             view.Render(false)
             ui.Draw()
-            R.EndDrawing()
+            Rail3D.Gpu.Frame.finish()
         let tap x y=
             hud.TestClick(x,y)
             draw()
@@ -115,7 +148,7 @@ let run args folder (clock:Stopwatch) (net:Network) (trip:Trip) (view:View) (hud
         f.Preview("東京駅",Rail3D.Atlas.project 139.767 35.681,false)
         view.WarmStrike()
         draw()
-        let cmd=ProcessStartInfo("ffmpeg.exe",sprintf "-loglevel error -y -f rawvideo -pix_fmt rgba -s %dx%d -r 30 -i - -i maps/duel.wav -af volume=.74 -c:v libx264 -preset fast -crf 16 -pix_fmt yuv420p -c:a aac -b:a 192k -shortest -movflags +faststart reports/Encounter.mp4" width height)
+        let cmd=ProcessStartInfo("ffmpeg.exe",sprintf "-loglevel error -y -f rawvideo -pix_fmt rgba -s %dx%d -r 30 -i - -i maps/duel.wav -af volume=.74 -c:v libx264 -preset fast -crf 16 -pix_fmt yuv420p -c:a aac -b:a 192k -shortest -movflags +faststart \"%s\"" width height (Path.Combine(folder,"Encounter.mp4")))
         cmd.CreateNoWindow<-true
         cmd.UseShellExecute<-false
         cmd.RedirectStandardInput<-true
@@ -145,7 +178,7 @@ let run args folder (clock:Stopwatch) (net:Network) (trip:Trip) (view:View) (hud
                 draw()
                 if Array.contains i frames then saveFrame(sprintf "duel-%03d" (i/3))
                 if record then
-                    let img=R.LoadImageFromScreen()
+                    let img=Rail3D.Gpu.Frame.picture()
                     writer.StandardInput.BaseStream.Write(ReadOnlySpan<byte>(img.Data,width*height*4))
                     R.UnloadImage img
             if record then
@@ -167,14 +200,14 @@ let run args folder (clock:Stopwatch) (net:Network) (trip:Trip) (view:View) (hud
     elif robot then
         let f=view.Fourth
         let saveFrame name=
-            let img=R.LoadImageFromScreen()
+            let img=Rail3D.Gpu.Frame.picture()
             R.ExportImage(img,Path.Combine(folder,name+".png")) |> ignore
             R.UnloadImage img
         let draw()=
-            R.BeginDrawing()
+            Rail3D.Gpu.Frame.start()
             view.Render(true)
             ui.Draw()
-            R.EndDrawing()
+            Rail3D.Gpu.Frame.finish()
         let tap x y=
             hud.TestClick(x,y)
             draw()
@@ -201,7 +234,7 @@ let run args folder (clock:Stopwatch) (net:Network) (trip:Trip) (view:View) (hud
         saveFrame "FourthConfirm"
         button draw "地上展開を発令"
         if not f.Active || ui.Table.Works.Length<>1 || not net.TxStopped || f.Target<>"金沢" then failwith "Launch failed"
-        let cmd=ProcessStartInfo("ffmpeg.exe",sprintf "-loglevel error -y -f rawvideo -pix_fmt rgba -s %dx%d -r 30 -i - -i maps/fourth.wav -af volume=.74 -c:v libx264 -preset fast -crf 16 -pix_fmt yuv420p -c:a aac -b:a 192k -shortest -movflags +faststart reports/Fourth.mp4" width height)
+        let cmd=ProcessStartInfo("ffmpeg.exe",sprintf "-loglevel error -y -f rawvideo -pix_fmt rgba -s %dx%d -r 30 -i - -i maps/fourth.wav -af volume=.74 -c:v libx264 -preset fast -crf 16 -pix_fmt yuv420p -c:a aac -b:a 192k -shortest -movflags +faststart \"%s\"" width height (Path.Combine(folder,"Fourth.mp4")))
         cmd.CreateNoWindow<-true
         cmd.UseShellExecute<-false
         cmd.RedirectStandardInput<-true
@@ -231,7 +264,7 @@ let run args folder (clock:Stopwatch) (net:Network) (trip:Trip) (view:View) (hud
                 draw()
                 if Array.contains i frames then saveFrame(sprintf "fourth-%03d" (i/3))
                 if record then
-                    let img=R.LoadImageFromScreen()
+                    let img=Rail3D.Gpu.Frame.picture()
                     writer.StandardInput.BaseStream.Write(ReadOnlySpan<byte>(img.Data,width*height*4))
                     R.UnloadImage img
             if record then
@@ -281,11 +314,11 @@ let run args folder (clock:Stopwatch) (net:Network) (trip:Trip) (view:View) (hud
                 ui.Update(min 0.1 (float(R.GetFrameTime())))
                 audio.Update(zone(net.City trip.Here),false)
                 view.Rotate(0.0016f)
-                R.BeginDrawing()
+                Rail3D.Gpu.Frame.start()
                 view.Render(false)
                 ui.Draw()
                 audio.Effects(trip,ui.Table)
-                R.EndDrawing()
+                Rail3D.Gpu.Frame.finish()
                 let now=clock.Elapsed.TotalMilliseconds
                 let triangles,_,_,_,tiles=view.Numbers
                 log.Add(sprintf "%s,%d,%.4f,%d,%d" label i (now-last) tiles triangles+costs())
@@ -312,16 +345,17 @@ let run args folder (clock:Stopwatch) (net:Network) (trip:Trip) (view:View) (hud
         printfn "TEST Guardian %.2f fps; first %.1fms; >25ms = %d" (1000./Seq.average gaps) (last-Seq.sum gaps) (Seq.filter(fun t->t>25.) gaps |> Seq.length)
         stats "Guardian" (gaps.ToArray())
         File.WriteAllLines(Path.Combine(folder,"paced.csv"),log)
+        for line in Gpu.inventory() do printfn "%s" line
     elif demo then
         let shot name=
-            let img=R.LoadImageFromScreen()
+            let img=Rail3D.Gpu.Frame.picture()
             R.ExportImage(img,Path.Combine(folder,name+".png")) |> ignore
             R.UnloadImage(img)
         let draw block=
-            R.BeginDrawing()
+            Rail3D.Gpu.Frame.start()
             view.Render(block)
             ui.Draw()
-            R.EndDrawing()
+            Rail3D.Gpu.Frame.finish()
         let tap x y=
             hud.TestClick((if x=97.f then x else x+float32(width-1280)/2.f),(if y>610.f then y+float32(height-720) elif x=97.f then y else y+float32(height-720)/2.f))
             draw true
@@ -341,7 +375,7 @@ let run args folder (clock:Stopwatch) (net:Network) (trip:Trip) (view:View) (hud
         if not view.Strike.Active || not(ui.Table.IsRuined station) then failwith "Launch failed"
         let cmd=ProcessStartInfo()
         cmd.FileName<-"ffmpeg.exe"
-        cmd.Arguments<-sprintf "-loglevel error -y -f rawvideo -pix_fmt rgba -s %dx%d -r 30 -i - -i maps/guardian.wav -af volume=.67 -c:v libx264 -preset fast -crf 16 -pix_fmt yuv420p -c:a aac -b:a 192k -shortest -movflags +faststart reports/Guardian.mp4" width height
+        cmd.Arguments<-sprintf "-loglevel error -y -f rawvideo -pix_fmt rgba -s %dx%d -r 30 -i - -i maps/guardian.wav -af volume=.67 -c:v libx264 -preset fast -crf 16 -pix_fmt yuv420p -c:a aac -b:a 192k -shortest -movflags +faststart \"%s\"" width height (Path.Combine(folder,"Guardian.mp4"))
         cmd.CreateNoWindow<-true
         cmd.UseShellExecute<-false
         cmd.RedirectStandardInput<-true
@@ -356,17 +390,17 @@ let run args folder (clock:Stopwatch) (net:Network) (trip:Trip) (view:View) (hud
             let sw=Stopwatch.StartNew()
             ui.Update(float(i-prev)/30.)
             prev<-i
-            R.BeginDrawing()
+            Rail3D.Gpu.Frame.start()
             timer.Start()
             view.Render(true)
             ui.Draw()
             timer.Stop()
-            R.EndDrawing()
+            Rail3D.Gpu.Frame.finish()
             glFinish()
             timings.Add(sprintf "%d,%.4f,%.4f,%.4f" i view.Strike.Age sw.Elapsed.TotalMilliseconds (timer.Result())+costs())
             if Array.contains i [|0;51;96;160;210;257;317;366;402;429;457;490;553;596|] then shot(sprintf "divine-%03d" i)
             if record then
-                let frame=R.LoadImageFromScreen()
+                let frame=Rail3D.Gpu.Frame.picture()
                 proc.StandardInput.BaseStream.Write(ReadOnlySpan<byte>(frame.Data,width*height*4))
                 R.UnloadImage frame
         if record then
@@ -403,9 +437,67 @@ let run args folder (clock:Stopwatch) (net:Network) (trip:Trip) (view:View) (hud
         ui.Update(10.)
         if ui.Cinema.Active || ui.Table.Stage<>"end" then failwith "ED return"
         printfn "TEST Nara -> %s, destruction and return PASS" view.Strike.Name
+    elif Array.contains "--ride" args then
+        // Real trips at thirty steps a second: a film and a table of positions for each.
+        let film' name (frames:int) (each:int->unit)=
+            let cmd=ProcessStartInfo("ffmpeg.exe",sprintf "-loglevel error -y -f rawvideo -pix_fmt rgba -s %dx%d -r 30 -i - -c:v libx264 -preset fast -crf 17 -pix_fmt yuv420p \"%s\"" width height (Path.Combine(folder,name+".mp4")))
+            cmd.CreateNoWindow<-true
+            cmd.UseShellExecute<-false
+            cmd.RedirectStandardInput<-true
+            use proc=Process.Start cmd
+            let table=ResizeArray ["frame,x,y,z,heading,yaw,ms"]
+            view.Beat<-1.f/30.f
+            for i in 0..frames-1 do
+                each i
+                ui.Update(1./30.)
+                let clock=Stopwatch.StartNew()
+                Rail3D.Gpu.Frame.start()
+                view.Render(false)
+                ui.Draw()
+                Rail3D.Gpu.Frame.finish()
+                let struct(x,z,y,heading,yaw)=let (a,b),p,h,yaw=view.Stand in struct(float a*64.+float p.X,float b*64.+float p.Z,p.Y,h,yaw)
+                table.Add(sprintf "%d,%.4f,%.4f,%.4f,%.3f,%.4f,%.2f" i x y z heading yaw clock.Elapsed.TotalMilliseconds)
+                let frame=Rail3D.Gpu.Frame.picture()
+                proc.StandardInput.BaseStream.Write(ReadOnlySpan<byte>(frame.Data,width*height*4))
+                R.UnloadImage frame
+            proc.StandardInput.Close()
+            proc.WaitForExit()
+            view.Beat<-0.f
+            File.WriteAllLines(Path.Combine(folder,name+".csv"),table)
+            printfn "RIDE %s %d frames, encoder %d" name frames proc.ExitCode
+        let settle()=for _ in 0..2 do Rail3D.Gpu.Frame.start();view.Render(true);Rail3D.Gpu.Frame.finish()
+        // Further trips as "name:県,市[,駅,種別]>県,市[,駅,種別]:frames:frames to pass unseen first".
+        let specs=args |> Array.skip(1+Array.IndexOf(args,"--ride")) |> Array.filter(fun a->a.Contains '>')
+        for spec in specs do
+            let parts=spec.Split ':'
+            let place (text:string)=
+                match text.Split ',' with
+                | [|pref;city|]->net.Anchor(Array.FindIndex(net.Towns,fun t->t.Pref=pref && t.Name=city))
+                | f->net.Find(f[0],f[1],f[2],int f[3])
+            let ends=parts[1].Split '>'
+            trip.Cancel()
+            view.Home()
+            trip.Position(place ends[0])
+            trip.Select(place ends[1])
+            for leg in trip.Path do printfn "RIDE %s kind %d %.0f m" parts[0] leg.Track.Kind leg.Track.Meters
+            trip.Go()
+            for _ in 1..int parts[3] do trip.Update(1./30.)
+            settle()
+            film' parts[0] (int parts[2]) (fun i->if i=60 then view.Follow())
+        if specs.Length=0 then
+            trip.Position(net.Find("島根県","松江市","松江駅",1))
+            trip.Select(net.Find("島根県","松江市","国宝松江城大手前",1))
+            settle()
+            film' "bus" 600 (fun i->if i=20 then trip.Go() elif i=90 || i=420 then view.Follow())
+            trip.Cancel()
+            view.Home()
+            trip.Position(net.Find("東京都","千代田区","東京駅",0))
+            trip.Select(net.Find("神奈川県","横浜市西区","横浜駅",0))
+            settle()
+            film' "train" 600 (fun i->if i=20 then trip.Go() elif i=100 || i=420 then view.Follow())
     elif film then
         trip.Select(net.Find("島根県","松江市","国宝松江城大手前",1))
-        let cmd=ProcessStartInfo("ffmpeg.exe","-loglevel error -y -f rawvideo -pix_fmt rgba -s 1280x720 -r 30 -i - -stream_loop -1 -i assets/bgm5.mp3 -af volume=.6,afade=t=out:st=33:d=1 -c:v libx264 -preset fast -crf 17 -pix_fmt yuv420p -c:a aac -b:a 160k -shortest -movflags +faststart reports/Matsue3D.mp4")
+        let cmd=ProcessStartInfo("ffmpeg.exe","-loglevel error -y -f rawvideo -pix_fmt rgba -s 1280x720 -r 30 -i - -stream_loop -1 -i assets/bgm5.mp3 -af volume=.6,afade=t=out:st=33:d=1 -c:v libx264 -preset fast -crf 17 -pix_fmt yuv420p -c:a aac -b:a 160k -shortest -movflags +faststart \""+Path.Combine(folder,"Matsue3D.mp4")+"\"")
         cmd.CreateNoWindow<-true
         cmd.UseShellExecute<-false
         cmd.RedirectStandardInput<-true
@@ -418,11 +510,11 @@ let run args folder (clock:Stopwatch) (net:Network) (trip:Trip) (view:View) (hud
             ui.Update(1./30.)
             if not trip.Ready then ending<-ending+1
             view.Rotate(0.0008f)
-            R.BeginDrawing()
+            Rail3D.Gpu.Frame.start()
             view.Render(true)
             ui.Draw()
-            R.EndDrawing()
-            let frame=R.LoadImageFromScreen()
+            Rail3D.Gpu.Frame.finish()
+            let frame=Rail3D.Gpu.Frame.picture()
             if i=410 || i=225 || i=800 then R.ExportImage(frame,Path.Combine(folder,sprintf "bus-%d.png" i)) |> ignore
             proc.StandardInput.BaseStream.Write(ReadOnlySpan<byte>(frame.Data,width*height*4))
             R.UnloadImage frame
@@ -432,12 +524,14 @@ let run args folder (clock:Stopwatch) (net:Network) (trip:Trip) (view:View) (hud
         printfn "MOVIE %d frames, result %d" i proc.ExitCode
     else
         let mutable samples=0
+        Rail3D.Gpu.bindFramebuffer(Rail3D.Gpu.Frame.current().Id)
         glGetIntegerv(0x80A9u,&samples)
+        Rail3D.Gpu.bindFramebuffer 0u
         printfn "TEST startup %.1f ms, %dx%d MSAA %d" clock.Elapsed.TotalMilliseconds (R.GetRenderWidth()) (R.GetRenderHeight()) samples
         if R.GetRenderWidth()<>width || R.GetRenderHeight()<>height then failwith "Unexpected render size"
         use timer=new Rail3D.Timing.GpuTimer()
         let shot name=
-            let img=R.LoadImageFromScreen()
+            let img=Rail3D.Gpu.Frame.picture()
             R.ExportImage(img,Path.Combine(folder,name+".png")) |> ignore
             R.UnloadImage img
         let testCity label start dst=
@@ -447,12 +541,12 @@ let run args folder (clock:Stopwatch) (net:Network) (trip:Trip) (view:View) (hud
             view.Home()
             if label="OsakaWide" then view.Scale 2.f
             let draw block=
-                R.BeginDrawing()
+                Rail3D.Gpu.Frame.start()
                 timer.Start()
                 view.Render(block)
                 ui.Draw()
                 timer.Stop()
-                R.EndDrawing()
+                Rail3D.Gpu.Frame.finish()
             let startClock=Stopwatch.StartNew()
             draw true
             glFinish()
@@ -497,14 +591,14 @@ let run args folder (clock:Stopwatch) (net:Network) (trip:Trip) (view:View) (hud
         if not quick then testCity "Osaka" (net.Find("大阪府","大阪市北区","大阪駅",0)) (net.Find("大阪府","大阪市北区","天満駅",0))
         if not quick then testCity "OsakaWide" (net.Find("大阪府","大阪市北区","大阪駅",0)) (net.Find("大阪府","大阪市北区","天満駅",0))
         trip.Cancel()
-        ui.Nearby();R.BeginDrawing();view.Render(false);ui.Draw();R.EndDrawing()
+        ui.Nearby();Rail3D.Gpu.Frame.start();view.Render(false);ui.Draw();Rail3D.Gpu.Frame.finish()
         shot "Stops"
         if quick then
             let redraw()=
-                R.BeginDrawing()
+                Rail3D.Gpu.Frame.start()
                 view.Render(true)
                 ui.Draw()
-                R.EndDrawing()
+                Rail3D.Gpu.Frame.finish()
             let tap x y=
                 hud.TestClick(x,y)
                 redraw()
@@ -591,4 +685,9 @@ let run args folder (clock:Stopwatch) (net:Network) (trip:Trip) (view:View) (hud
         stats "tile read+inflate" io
         stats "tile generation" gen
         stats "tile upload" upload
-        printfn "TEST peak working set %.1f MiB" (float(Process.GetCurrentProcess().PeakWorkingSet64)/1048576.)
+        let mib (v:int64)=float v/1048576.
+        let own=Process.GetCurrentProcess()
+        for line in Gpu.inventory() do printfn "%s" line
+        printfn "TEST peak working set %.1f MiB, now %.1f, private %.1f" (mib own.PeakWorkingSet64) (mib own.WorkingSet64) (mib own.PrivateMemorySize64)
+        let info=GC.GetGCMemoryInfo()
+        printfn "TEST managed heap %.1f MiB committed, %.1f in use, %.1f reachable" (mib info.TotalCommittedBytes) (mib(GC.GetTotalMemory false)) (mib(GC.GetTotalMemory true))

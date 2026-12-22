@@ -49,7 +49,7 @@ try {
     }
     # Explicit sprite list so local screenshots and cached data cannot enter the package.
     $images = @(
-        'atlas','islands','japan','blue','red','white','yellow','cards','cloud','coin','cup',
+        'atlas','islands','cover','japan','blue','red','white','yellow','cards','cloud','coin','cup',
         'daibutsu','dice','express','flag','flower','logo','map','opening','sunset',
         'geo-castle','geo-farm','geo-ferry','geo-fuji','geo-pagoda','geo-sail','geo-torii',
         'geo-tower','geo-whale','ride-air','ride-bus','ride-rail','ride-ship'
@@ -84,4 +84,4 @@ try {
     if ([IO.Path]::GetDirectoryName($resolvedWork) -eq $tempRoot.TrimEnd('\','/') -and [IO.Path]::GetFileName($resolvedWork) -match '^rail3d-[0-9a-f]{32}$') {
         Remove-Item -LiteralPath $resolvedWork -Recurse -Force
     }
-}
+}

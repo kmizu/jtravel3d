@@ -490,7 +490,7 @@ type Table(net:Network,trip:Trip,view:View,hud:Hud,testing)=
                     let mono=game.Board |> Array.indexed |> Array.sumBy(fun (j,_)->if game.Owner j=i then 1 else 0)
                     hud.Text(sprintf "%d位 %s　残%d　独%d%s" order a.Name (game.Distance i) mono (if s.Cloud=i then " 雷" elif a.Slow then " 赤" else ""),85.f,yy+7.f,16.f,ink)
                     hud.Text("資産 "+money(game.Total i),85.f,yy+30.f,20.f,ink)
-                    hud.Text("現金 "+money a.Cash+"　年 "+money(game.Annual i),34.f,yy+59.f,15.f,teal)
+                    hud.Text("現金 "+money a.Cash+"　年 "+money(game.Annual i),34.f,yy+59.f,15.f,(if i=s.Turn then ink else teal))
                     hud.Text(sprintf "印 %d/3　手札 %d/6　特別 %s%s" a.Stamp.Length a.Cards.Length spec (if a.Guard>0 && s.Turn=i then " 笛"+string a.Guard else ""),34.f,yy+84.f,15.f,ink)
                 hud.Card(x,h-124.f,748,102)
                 hud.Text(p.Name+"  /  "+clip 12 (location p),x+28.f,h-107.f,21.f,ink)

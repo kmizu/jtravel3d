@@ -4,18 +4,39 @@
     <ApplicationIcon>../favicon.ico</ApplicationIcon>
     <TargetFramework>net11.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
-    <NoWarn>9;3391</NoWarn>
+    <NoWarn>9;51;3391</NoWarn>
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Tiles leave much garbage behind; compact it instead of growing to three gigabytes. -->
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="6" />
+  </ItemGroup>
+  <ItemGroup>
     <Compile Include="Atlas.fs" />
+    <Compile Include="Gpu.fs" />
+    <Compile Include="Light.fs" />
+    <Compile Include="Survey.fs" />
+    <Compile Include="Parcel.fs" />
+    <Compile Include="Flora.fs" />
+    <Compile Include="Town.fs" />
     <Compile Include="Glyphs.fs" />
     <Compile Include="Transit.fs" />
+    <Compile Include="Lines.fs" />
     <Compile Include="TourBook.fs" />
     <Compile Include="Journey.fs" />
+    <Compile Include="Spans.fs" />
     <Compile Include="Scene.fs" />
+    <Compile Include="Realm.fs" />
+    <Compile Include="Paint.fs" />
+    <Compile Include="Traffic.fs" />
+    <Compile Include="Way.fs" />
+    <Compile Include="Course.fs" />
+    <Compile Include="Craft.fs" />
+    <Compile Include="Ridge.fs" />
     <Compile Include="Spectacle.fs" />
     <Compile Include="Fourth.fs" />
+    <Compile Include="Heritage.fs" />
+    <Compile Include="Voyage.fs" />
     <Compile Include="Duel.fs" />
     <Compile Include="Rules.fs" />
     <Compile Include="View.fs" />

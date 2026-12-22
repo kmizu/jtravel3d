@@ -50,14 +50,19 @@ $game = '.\Rail3D\bin\Release\net11.0-windows\Rail3D.exe'
 & $game --paced
 & $game --fourth --paced --1080
 & $game --benchmark
+& $game --look '松江:133.0507,35.4751,0.6,0.42,40' --1080
+& $game --ride '瀬戸内:広島県,広島市南区>愛媛県,松山市:480:0' --1080
 ./tools/RailTools/Test.ps1
 ./tools/Package-Windows.ps1
 ```
 
 検査用セーブは本番と分離しています。起動ディレクトリの `reports` に検査画像とCSVが出ます。選んだシナリオで同名ファイルを更新するので、過去の計測を残す場合は別の作業ディレクトリから実行してください。FFmpeg がある場合は `--film` で松江の走行映像を、各特別演出に `--record` を加えると固定30fpsの動画を出力できます。
 
-- 大仏は Blender で tools/daibutsu.py を実行するとモデルと Guardian.mesh が出力されます。[RailTools](../tools/RailTools/README.md) の islands コマンドで飛行用の地形を作ります。飛行用のカラー地図と標高を islands.png のRGBとアルファに保存しています。動作検査時に `--strike --tokyo --record --1080` と指定すれば、FFmpeg を使ってカード操作から東京駅への攻撃を実行し、発進後の20.5秒を録画できます。--tokyo を外すと大阪駅を攻撃します。動画は30fpsの固定ステップ収録で、通常プレイの負荷は別に計測します。
+`--look` は指定した場所の静止画を保存します。書式は `名前:経度,緯度,方位,傾き,距離`(角度はラジアン、距離は10〜75程度)で、複数並べられます。末尾に `,コマ数,1コマの旋回,東西移動,南北移動` を加えると連番画像になり、ちらつきの確認に使えます。`--census` は遠景用の `maps/cover.png` を全国の地図から作り直します(1分弱)。`--ride` は自由旅行を指定区間で実行し、`名前.mp4` と、車両の座標・向き・描画時間を記録した `名前.csv` を保存します。書式は `名前:出発の県,市区町村>到着の県,市区町村:コマ数:飛ばすコマ数`、市区町村の後に `,駅名,0`(バス停は `1`)を付けると駅を指定できます。区間を省くと松江のバスと東京の鉄道を撮ります。どちらも `--1080` は最後に付けてください。
+
+- 描画は raylib 経由の OpenGL 3.3 と自作のGLSLです。3D画面と文字は1枚の描画先(4xマルチサンプル、16bit浮動小数)を共用します。街と樹木は、先に奥行きだけを描いてから、見えている面だけに色を塗ります。遠い木は粗い形に替え、画面外の区画と、水面が見えないときの映り込みは描きません。形状は頂点を共有し、影は16bit、全国の彩色図はBC1圧縮で持ちます。`--look` に `--memory` を付けるとGPUメモリの内訳、`--passes` を付けると描画段階ごとの時間を出力します。
+- 大仏は Blender で tools/daibutsu.py を実行するとモデルと Guardian.mesh が出力されます。螺髪は読み込み時に `Spectacle.fs` で頭の表面に沿って植え直しています。[RailTools](../tools/RailTools/README.md) の islands コマンドで飛行用の地形を作ります。飛行用のカラー地図と標高を islands.png のRGBとアルファに保存しています。動作検査時に `--strike --tokyo --record --1080` と指定すれば、FFmpeg を使ってカード操作から東京駅への攻撃を実行し、発進後の20.5秒を録画できます。--tokyo を外すと大阪駅を攻撃します。動画は30fpsの固定ステップ収録で、通常プレイの負荷は別に計測します。
 - 専用曲「天翔ける金剛神」はオリジナルのインスト曲です。144 BPM、4拍子、12小節で作曲しました。Pythonで tools/guardian_sound.py、tools/anthem.py の順に実行し、後者の引数に GeneralUser.sf2 のパスを与えます。NumPy、SciPy、mido、tinysoundfont、soundfile が必要です。ゲームには効果音と楽曲をミックスした guardian.wav を収録しています。音源ファイル自体の再配布はしていません。
 - 地図は [MAP.md](../MAP.md) の全国PMTilesを使用。各地点、経路、物件は事前変換済みです。再作成する場合は作業ディレクトリに N07-22 全国版を routes.zip、P11-22 を bus.zip、N02-24 を rail.zip として置きます。Python 3、Shapely 2、NumPy、SciPy、NetworkX で tools/native_routes.py、tools/native_links.py を順に実行します。入力データと音源の再生成は [RailTools の手順](../tools/RailTools/README.md) を確認してください。
-- Blender 5.3.1 のバックグラウンド実行で tools/fleet.py により [乗り物](../models/Fleet.blend) とゲーム用の fleet.mesh を生成します。`--validate` の後に tools/city_blender.py を実行すると [松江の街並み](../models/Matsue.blend) を再構築します。Blenderファイルは編集用です。ゲームはカメラ周辺の地形をF#で随時生成します。編集した .blend は自動反映されません。
+- Blender 5.3.1 のバックグラウンド実行で tools/fleet.py により [乗り物](../models/Fleet.blend) とゲーム用の fleet.mesh を生成します。船・飛行機・モノレール・新線の特急と、列車の台車・車輪・床下機器は `Craft.fs`、松江城・大阪城・大仏殿・丸の内駅舎・東京タワー・京都タワーは `Heritage.fs` が起動時に組み立てるので、fleet.mesh にある旧造形は使っていません。`--validate` の後に tools/city_blender.py を実行すると [松江の街並み](../models/Matsue.blend) を再構築します。Blenderファイルは編集用です。ゲームはカメラ周辺の街をF#で随時生成します(読み取りと土地利用が `Survey.fs`、敷地割りが `Parcel.fs`、形状が `Town.fs` と `Scene.fs`、長大橋が `Spans.fs`、樹木が `Flora.fs`、陰影が `Light.fs`、遠景が `Realm.fs`、車と歩行者の流れが `Traffic.fs`、描画順が `Paint.fs`)。編集した .blend は自動反映されません。
 - 使用ライブラリは Raylib-cs 7.0.2、raylib 5.5、LibTessDotNet 1.1.15、FSharp.Core です。[ライセンス](../dist/licenses) と [フォントのライセンス](../assets/FONT-LICENSE.txt) を同梱しています。

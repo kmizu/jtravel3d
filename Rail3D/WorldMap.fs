@@ -126,8 +126,8 @@ type AtlasPanel(net:Network,trip:Trip,hud:Hud,?importAudio:(int*int*int->bool))=
                 hud.Image("flag",mapX+mapSize/2.f-50.f,mapY+mapSize/2.f-105.f,100,100)
                 hud.Center(regions[region]+"の絵はがき",mapX+mapSize/2.f,mapY+mapSize/2.f+32.f,24.f,white)
                 hud.Center("この地方の駅や街で降りると届きます",mapX+mapSize/2.f,mapY+mapSize/2.f+73.f,17.f,mint)
-            hud.Button("前の地方",mapX+13.f,mapY+mapSize-54.f,102,38,ink,white,fun ()->chooseZone ((region+8)%9))
-            hud.Button("次の地方",mapX+mapSize-115.f,mapY+mapSize-54.f,102,38,ink,white,fun ()->chooseZone ((region+1)%9))
+            hud.Button("前の地方",mapX+13.f,mapY+mapSize-54.f,102,38,white,ink,fun ()->chooseZone ((region+8)%9))
+            hud.Button("次の地方",mapX+mapSize-115.f,mapY+mapSize-54.f,102,38,white,ink,fun ()->chooseZone ((region+1)%9))
         let row name sub badge pos height callback=
             let hot=hud.Hit(rx,pos,rw,height-3,callback)
             hud.Panel(rx,pos,rw,height-3,(if hot then gold else white),0.36f)

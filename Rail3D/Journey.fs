@@ -122,6 +122,8 @@ type Trip(net:Network,testing:bool)=
     member _.Meters=meters
     member _.Index=step
     member _.Path=legs
+    /// Points of a leg in the direction of travel, and the distance to each.
+    member _.Trace i=traces[i]
     member _.Ready=legs.Length>0
     member _.Active=active
     member _.Paused=pause
