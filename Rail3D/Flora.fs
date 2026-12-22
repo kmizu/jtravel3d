@@ -13,12 +13,15 @@ let v3 x y z=Vector3(x,y,z)
 let v2 x y=Vector2(x,y)
 
 /// Collects vertices for one draw call.
-type Draft()=
-    let data=ResizeArray<Vertex>()
+type Draft(room:ResizeArray<Vertex>)=
+    let mutable data=room
     let mutable centre=Vector2(-2000.f)
     let mutable k=Vector4.Zero
     let mutable top=0.f
+    new()=Draft(ResizeArray<Vertex>())
     member _.Data=data
+    /// Hands over the list and goes on without it.
+    member _.Detach()=let old=data in data<-ResizeArray<Vertex>();old
     member _.Count=data.Count
     member _.Top=top
     /// Everything added next belongs to one building and moves with it.

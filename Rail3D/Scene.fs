@@ -400,6 +400,18 @@ type Plot={
                 writer.Write(q.X);writer.Write(-q.Z);writer.Write(q.Y)
                 writer.Write(v.C.R);writer.Write(v.C.G);writer.Write(v.C.B);writer.Write 255uy
 
+/// A town tile grows to ten megabytes of corners. The lists it grows in are used over and over,
+/// or every tile would leave several times its size behind as garbage.
+module Lists=
+    let private spare=Collections.Concurrent.ConcurrentBag<ResizeArray<Vertex>>()
+    let rent()=
+        match spare.TryTake() with
+        | true,l->l
+        | _->ResizeArray<Vertex>(65536)
+    let back (l:ResizeArray<Vertex>)=
+        l.Clear()
+        if spare.Count<6 && l.Capacity<700000 then spare.Add l
+
 /// Every other broadleaf, cedar and canopy takes the second shape of its kind.
 let varied (trees:ResizeArray<Spot>[])=
     let other (s:Spot)=let t=s.Turn*7.31f+s.Scale*3.7f in t-floor t>0.5f
@@ -418,7 +430,7 @@ let build (library:Library) tx tz=
     let io=timer.Elapsed.TotalMilliseconds
     let own=sheets[4]
     let metre=own.Metre
-    let ground,water,solid=Draft(),Draft(),Draft()
+    let ground,water,solid=Draft(),Draft(),Draft(Lists.rent())
     let style0=region tx tz
     let sacred=[|for _,id,pt,_,_ in landmarks do
                     let p=local (tx,tz) pt
@@ -1919,9 +1931,10 @@ type Cache(archive:Archive,stock:Stock)=
                     meshes[2]<-mass
                     let woods=p.Trees |> Array.map sortSpots
                     // The welded copy is all that goes on to the graphics card.
-                    for d in drafts do
+                    for d in p.Ground::[p.Water] do
                         d.Data.Clear()
                         d.Data.TrimExcess()
+                    Lists.back(p.Solid.Detach())
                     {Town={p with Trees=woods |> Array.map(fun struct(s,_)->s)};Meshes=meshes;Walls=walls;Woods=woods |> Array.map(fun struct(_,b)->b)}))
         let mutable uploaded=0
         let mutable cost=0.

@@ -336,6 +336,7 @@ let plan (sheets:Sheet[]) (land:Land) tx tz (natural:Vector2->bool)=
                         map[2*k]<-old[2*j]
                         map[2*k+1]<-255uy
     let old=Array.copy map
+    let codes=Array.zeroCreate<int> 256
     let around=[|for a in 0..7->(let v=float a*Math.PI/4. in int(Math.Round(3.*cos v)),int(Math.Round(3.*sin v)))|]
     for z in reach..side-1-reach do
         for x in reach..side-1-reach do
@@ -353,7 +354,7 @@ let plan (sheets:Sheet[]) (land:Land) tx tz (natural:Vector2->bool)=
                     let straight=min near old[2*k+1]
                     if straight>115uy then
                         let mutable mine,most,other,all=0,0,0uy,0
-                        let codes=Array.zeroCreate<int> 256
+                        Array.Clear codes
                         for dz in -reach..reach do
                             for dx in -reach..reach do
                                 let c=old[2*(k+dz*side+dx)]
